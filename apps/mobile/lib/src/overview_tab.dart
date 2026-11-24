@@ -26,9 +26,7 @@ class OverviewTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final dashboard = engine.getMonthlyBudgetDashboard(selectedMonth);
-    final dailySummary = engine.getDailyBudgetSummary(selectedMonth);
-    final pools =
-        (dashboard['pools'] as List<dynamic>).cast<Map<String, dynamic>>();
+    final todayMetrics = engine.getOverviewTodayMetrics(selectedMonth);
     final pendingFxTxs = engine.getPendingFxTransactions();
     final pendingRules = engine.getPendingRecurringRules(selectedMonth);
 
@@ -45,18 +43,8 @@ class OverviewTab extends StatelessWidget {
     final totalRemaining =
         ((totalBudget * 100).round() - (totalSpent * 100).round()) / 100.0;
 
-    final remDays = (dailySummary['remainingDays'] as num?)?.toInt() ?? 15;
+    final remDays = (todayMetrics['remainingDays'] as num?)?.toInt() ?? 15;
     final monthTimeProgress = computeMonthTimeProgress(selectedMonth);
-
-    String? dailyPoolName;
-    for (final p in pools) {
-      if (p['pool_id'] == 'POOL_DAILY') {
-        dailyPoolName = p['pool_name'] as String?;
-        break;
-      }
-    }
-    dailyPoolName ??=
-        pools.isNotEmpty ? pools.first['pool_name'] as String? : null;
 
     return RefreshIndicator(
       onRefresh: onPullSync,
@@ -158,10 +146,11 @@ class OverviewTab extends StatelessWidget {
           // 3. Top Hero Card: Scheme B Dual-Metric & Full-Month Segmented Progress
           DailyAllowanceCard(
             dailyAvailableAmount:
-                (dailySummary['dailyAvailableAmount'] as String?) ?? '0.00',
+                (todayMetrics['dailyAllowance'] as String?) ?? '0.00',
             remainingDays: remDays,
-            formula: (dailySummary['formula'] as String?) ?? '',
-            dailyPoolName: dailyPoolName,
+            todaySpentText: (todayMetrics['todaySpent'] as String?) ?? '0.00',
+            isTodayDailyOverBaseline:
+                todayMetrics['isTodayDailyOverBaseline'] == true,
             totalMonthBudget: totalBudget,
             totalMonthNetSpent: totalSpent,
             totalMonthRemaining: totalRemaining,

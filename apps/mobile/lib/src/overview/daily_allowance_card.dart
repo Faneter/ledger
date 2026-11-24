@@ -16,8 +16,8 @@ class DailyAllowanceCard extends StatelessWidget {
     super.key,
     required this.dailyAvailableAmount,
     required this.remainingDays,
-    required this.formula,
-    this.dailyPoolName,
+    required this.todaySpentText,
+    this.isTodayDailyOverBaseline = false,
     required this.totalMonthBudget,
     required this.totalMonthNetSpent,
     required this.totalMonthRemaining,
@@ -30,8 +30,8 @@ class DailyAllowanceCard extends StatelessWidget {
 
   final String dailyAvailableAmount;
   final int remainingDays;
-  final String formula;
-  final String? dailyPoolName;
+  final String todaySpentText;
+  final bool isTodayDailyOverBaseline;
   final double totalMonthBudget;
   final double totalMonthNetSpent;
   final double totalMonthRemaining;
@@ -100,23 +100,24 @@ class DailyAllowanceCard extends StatelessWidget {
             .clamp(0.0, (1.0 - spentRatio).clamp(0.0, 1.0))
         : 0.0;
 
-    final cleanPoolName = dailyPoolName;
-    final tooltipMessage =
-        (cleanPoolName != null && cleanPoolName.isNotEmpty)
-            ? '$cleanPoolName 日均计算公式：$formula'
-            : '日均计算公式：$formula';
+    final overBaselineOrange =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
+
+    final tooltipMessage = '按昨日结算余额 ÷ 剩余天数计算，今日内保持固定';
 
     final secondaryFooterStyle = theme.textTheme.bodySmall?.copyWith(
       fontSize: 12,
       color: mutedColor,
       fontFeatures: _tabularFigures,
     );
-    final savedFooterStyle = theme.textTheme.bodySmall?.copyWith(
-      fontSize: 12,
-      fontWeight: FontWeight.w600,
-      color: savedGreenText,
-      fontFeatures: _tabularFigures,
-    );
+    final todaySpentFooterStyle = isTodayDailyOverBaseline
+        ? theme.textTheme.bodySmall?.copyWith(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: overBaselineOrange,
+            fontFeatures: _tabularFigures,
+          )
+        : secondaryFooterStyle;
 
     return Semantics(
       container: true,
@@ -278,9 +279,9 @@ class DailyAllowanceCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 4),
                   _buildFooterCell(
-                    '已省 ¥$totalMonthSavedText',
+                    '今日已花 ¥$todaySpentText',
                     alignment: Alignment.centerRight,
-                    style: savedFooterStyle,
+                    style: todaySpentFooterStyle,
                   ),
                 ],
               ),

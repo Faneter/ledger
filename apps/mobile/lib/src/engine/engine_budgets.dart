@@ -414,6 +414,78 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     };
   }
 
+  /// Aggregates overview metrics with `dailyAllowance` locked to yesterday's closing
+  /// daily-pool balance divided by [remainingDays] (including today) and today's regular spend.
+  Map<String, dynamic> getOverviewTodayMetrics(
+    String yearMonth, [
+    String? currentDate,
+  ]) {
+    final targetDate = currentDate ?? getLocalTodayDateStr();
+    final isCurrentMonth = targetDate.startsWith(yearMonth);
+    final statuses = getMonthlyBudgetStatus(yearMonth);
+    final dailyList =
+        statuses.where((s) => s['pool_id'] == 'POOL_DAILY').toList();
+    final dailyRow = dailyList.isNotEmpty
+        ? dailyList.first
+        : (statuses.isNotEmpty ? statuses.first : null);
+    final dailyPoolId = dailyRow?['pool_id'] as String?;
+
+    final daysInMonth = _daysInMonth(yearMonth);
+    final currentDay = isCurrentMonth
+        ? (int.tryParse(targetDate.substring(8, 10)) ?? 1)
+        : 1;
+    final remainingDays = math.max(1, daysInMonth - currentDay + 1);
+
+    var todayRegularSpentCents = BigInt.zero;
+    var todayDailyPoolSpentCents = BigInt.zero;
+    if (isCurrentMonth) {
+      for (final tx in transactions) {
+        final h = tx['header'] as Map<String, dynamic>;
+        if (h['is_deleted'] == true || h['tx_type'] != 'EXPENSE') continue;
+        final txDate = (h['tx_date'] as String?) ?? '';
+        if (txDate != targetDate) continue;
+
+        final items = tx['items'] as List<dynamic>;
+        for (final rawItem in items) {
+          final it = rawItem as Map<String, dynamic>;
+          if (it['project_tag_id'] != null) continue;
+          final netCents = _FixedMath.toCents(_bridge, it['item_net'] as Object);
+          todayRegularSpentCents += netCents;
+          if (dailyPoolId != null && it['budget_pool_id'] == dailyPoolId) {
+            todayDailyPoolSpentCents += netCents;
+          }
+        }
+      }
+    }
+
+    final currentDailyRemainingCents = dailyRow != null
+        ? _FixedMath.toCents(_bridge, dailyRow['remaining_budget'] as Object)
+        : BigInt.zero;
+    final yesterdayClosingRemainingCents =
+        currentDailyRemainingCents + todayDailyPoolSpentCents;
+    final clampedBaselineCents = yesterdayClosingRemainingCents < BigInt.zero
+        ? BigInt.zero
+        : yesterdayClosingRemainingCents;
+    final dailyAllowanceCents = _FixedMath.divRoundHalfUp(
+      clampedBaselineCents,
+      BigInt.from(remainingDays),
+    );
+    final isTodayDailyOverBaseline = todayDailyPoolSpentCents > BigInt.zero &&
+        todayDailyPoolSpentCents > dailyAllowanceCents;
+
+    return <String, dynamic>{
+      'dailyPoolId': dailyPoolId,
+      'dailyPoolName': dailyRow?['pool_name'] as String?,
+      'remainingDays': remainingDays,
+      'yesterdayClosingRemaining':
+          _FixedMath.fromCents(yesterdayClosingRemainingCents),
+      'dailyAllowance': _FixedMath.fromCents(dailyAllowanceCents),
+      'todaySpent': _FixedMath.fromCents(todayRegularSpentCents),
+      'todayDailyPoolSpent': _FixedMath.fromCents(todayDailyPoolSpentCents),
+      'isTodayDailyOverBaseline': isTodayDailyOverBaseline,
+    };
+  }
+
   List<Map<String, dynamic>> getRecentTransactions([int limit = 50]) {
     final active = transactions
         .where(

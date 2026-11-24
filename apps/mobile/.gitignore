@@ -10,3 +10,5 @@ doc/api/
 *.ipr
 *.iws
 .idea/
+# Widget Preview related
+.widget_preview/

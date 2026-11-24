@@ -141,7 +141,8 @@ void main() {
     expect(h['total_net'], '50.00');
     expect(h.containsKey('applied_voucher_id'), isFalse);
     expect(find.text('本月已省 ¥5.00'), findsOneWidget);
-    expect(find.text('已省 ¥5.00'), findsOneWidget);
+    expect(find.text('已省 ¥5.00'), findsNothing);
+    expect(find.text('今日已花 ¥50.00'), findsOneWidget);
   });
 
   testWidgets(
@@ -1159,9 +1160,9 @@ void main() {
       },
     );
 
-    final dailySummary = engine.getDailyBudgetSummary(currentYm);
-    final remDays = (dailySummary['remainingDays'] as num).toInt();
-    final dailyAvail = dailySummary['dailyAvailableAmount'] as String;
+    final todayMetrics = engine.getOverviewTodayMetrics(currentYm);
+    final remDays = (todayMetrics['remainingDays'] as num).toInt();
+    final dailyAvail = todayMetrics['dailyAllowance'] as String;
 
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
@@ -1179,10 +1180,10 @@ void main() {
     expect(find.text('全月总剩余'), findsOneWidget);
     expect(find.text('¥547.07'), findsOneWidget);
 
-    // Tap left metric to inspect formula tooltip
+    // Tap left metric to inspect updated yesterday-close baseline tooltip
     await tester.tap(find.text('今日生活日均'));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.textContaining('日常 日均计算公式：(389.38 元'), findsOneWidget);
+    expect(find.text('按昨日结算余额 ÷ 剩余天数计算，今日内保持固定'), findsOneWidget);
 
     // Global dual-segment progress bar uses full-month ratios + time marker
     final heroBar = tester.widget<SegmentedBudgetProgressBar>(
@@ -1200,17 +1201,21 @@ void main() {
       closeTo(computeMonthTimeProgress(currentYm)!, 1e-6),
     );
 
-    // 3-column single-line footer & tabular figures
+    // 3-column single-line footer: replaced repeated "已省" with "今日已花" (highlighted orange when over baseline)
+    expect(find.text('已省 ¥70.03'), findsNothing);
     final totalBudgetText = tester.widget<Text>(find.text('总预算 ¥1500.00'));
     final spentText = tester.widget<Text>(find.text('已支 ¥952.93'));
-    final savedText = tester.widget<Text>(find.text('已省 ¥70.03'));
+    final todaySpentText = tester.widget<Text>(find.text('今日已花 ¥952.93'));
     final dailyNumText = tester.widget<Text>(find.text('¥$dailyAvail / 天'));
     final totalRemText = tester.widget<Text>(find.text('¥547.07'));
+
+    expect(todaySpentText.style?.color, const Color(0xFFD97706));
+    expect(todaySpentText.style?.fontWeight, FontWeight.w600);
 
     for (final w in <Text>[
       totalBudgetText,
       spentText,
-      savedText,
+      todaySpentText,
       dailyNumText,
       totalRemText,
     ]) {
@@ -1220,6 +1225,28 @@ void main() {
         contains(const FontFeature.tabularFigures()),
       );
     }
+
+    // Adding, editing, and deleting a today transaction must keep 今日生活日均 constant
+    final extraTx = engine.recordManualTransaction(
+      amount: '20.00',
+      budgetPoolId: 'POOL_DAILY',
+      merchantOrNote: '下午茶',
+      txDate: today,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('¥$dailyAvail / 天'), findsOneWidget);
+    expect(find.text('今日已花 ¥972.93'), findsOneWidget);
+
+    final extraTxId = (extraTx['header'] as Map<String, dynamic>)['id'] as String;
+    engine.updateTransaction(extraTxId, <String, dynamic>{'total_gross': '30.00'});
+    await tester.pumpAndSettle();
+    expect(find.text('¥$dailyAvail / 天'), findsOneWidget);
+    expect(find.text('今日已花 ¥982.93'), findsOneWidget);
+
+    engine.deleteTransaction(extraTxId);
+    await tester.pumpAndSettle();
+    expect(find.text('¥$dailyAvail / 天'), findsOneWidget);
+    expect(find.text('今日已花 ¥952.93'), findsOneWidget);
 
     // Bottom clearance >= 96 prevents +FAB overlap
     final listView = tester.widget<ListView>(
@@ -1265,6 +1292,29 @@ void main() {
     );
     expect(zeroHeroBar.spentRatio, closeTo(0.2, 1e-4));
     expect(zeroHeroBar.discountRatio, 0.0);
+
+    // Zero today spend renders 今日已花 ¥0.00 without warning orange highlight
+    final emptyTodayEngine = FlutterLedgerEngine();
+    emptyTodayEngine.upsertBudgetPool(
+      id: 'POOL_DAILY',
+      name: '日常',
+      poolType: 'DAILY',
+      isMonthlyBudget: true,
+    );
+    emptyTodayEngine.setMonthlyBudget(
+      yearMonth: currentYm,
+      poolId: 'POOL_DAILY',
+      baseAllocation: '500.00',
+    );
+    await tester.pumpWidget(
+      GeekLedgerApp(
+        key: const ValueKey<String>('zero_today'),
+        engine: emptyTodayEngine,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final zeroTodayText = tester.widget<Text>(find.text('今日已花 ¥0.00'));
+    expect(zeroTodayText.style?.color, isNot(const Color(0xFFD97706)));
   });
 
   testWidgets(
