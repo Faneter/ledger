@@ -256,6 +256,35 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
     final sumIncome = sumIncomeCents / 100;
     final sumDiscount = sumDiscountCents / 100;
 
+    final groups = <_DateGroup>[];
+    final groupIndexByDate = <String, int>{};
+    for (final tx in filtered) {
+      final h = tx['header'] as Map<String, dynamic>;
+      final dateKey = (h['tx_date'] as String?) ?? '';
+      final net = double.tryParse((h['total_net'] as String?) ?? '0') ?? 0;
+      final netCents = h['tx_type'] == 'INCOME' ? 0 : (net * 100).round();
+      final existingIdx = groupIndexByDate[dateKey];
+      if (existingIdx == null) {
+        groupIndexByDate[dateKey] = groups.length;
+        groups.add(
+          _DateGroup(
+            dateStr: dateKey,
+            txs: <Map<String, dynamic>>[tx],
+            netExpenseCents: netCents,
+          ),
+        );
+      } else {
+        groups[existingIdx].txs.add(tx);
+        groups[existingIdx].netExpenseCents += netCents;
+      }
+    }
+    final flatEntries = <Object>[];
+    for (final group in groups) {
+      flatEntries.add(group);
+      flatEntries.addAll(group.txs);
+    }
+    const tabularFigures = <FontFeature>[FontFeature.tabularFigures()];
+
     return CustomScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: <Widget>[
@@ -341,6 +370,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 12,
+                          fontFeatures: tabularFigures,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -351,6 +381,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                           style: TextStyle(
                             fontSize: 12,
                             color: cs.onSurfaceVariant,
+                            fontFeatures: tabularFigures,
                           ),
                         ),
                       ),
@@ -375,9 +406,49 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
             sliver: SliverList.builder(
-              itemCount: filtered.length,
+              itemCount: flatEntries.length,
               itemBuilder: (context, index) {
-                final tx = filtered[index];
+                final entry = flatEntries[index];
+                if (entry is _DateGroup) {
+                  final label = _formatDateGroupLabel(entry.dateStr);
+                  final netText =
+                      (entry.netExpenseCents / 100).toStringAsFixed(2);
+                  return Padding(
+                    padding: EdgeInsets.fromLTRB(2, index == 0 ? 2 : 10, 2, 6),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            '$label · ${entry.txs.length} 笔',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelMedium
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: cs.onSurfaceVariant,
+                                  fontFeatures: tabularFigures,
+                                ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '净支 ¥$netText',
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelMedium
+                              ?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: cs.onSurfaceVariant,
+                                fontFeatures: tabularFigures,
+                              ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                final tx = entry as Map<String, dynamic>;
                 final h = tx['header'] as Map<String, dynamic>;
                 final txId = h['id'] as String;
                 final isExpanded = _expandedTxIds.contains(txId);
@@ -406,4 +477,35 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
       ],
     );
   }
+}
+
+class _DateGroup {
+  _DateGroup({
+    required this.dateStr,
+    required this.txs,
+    required this.netExpenseCents,
+  });
+
+  final String dateStr;
+  final List<Map<String, dynamic>> txs;
+  int netExpenseCents;
+}
+
+const List<String> _weekdaysZh = <String>[
+  '周一',
+  '周二',
+  '周三',
+  '周四',
+  '周五',
+  '周六',
+  '周日',
+];
+
+String _formatDateGroupLabel(String dateStr) {
+  final dt = DateTime.tryParse(dateStr);
+  if (dt == null) return dateStr;
+  final mm = dt.month.toString().padLeft(2, '0');
+  final dd = dt.day.toString().padLeft(2, '0');
+  final weekday = _weekdaysZh[dt.weekday - 1];
+  return '$mm月$dd日 $weekday';
 }

@@ -11,6 +11,7 @@ import 'package:geek_ledger_mobile/src/overview/daily_allowance_card.dart';
 import 'package:geek_ledger_mobile/src/overview/pool_water_card.dart';
 import 'package:geek_ledger_mobile/src/overview_tab.dart';
 import 'package:geek_ledger_mobile/src/platform_backup.dart';
+import 'package:geek_ledger_mobile/src/timeline/transaction_card.dart';
 
 Future<void> _setPhoneViewport(WidgetTester tester) async {
   tester.view.physicalSize = const Size(360, 780);
@@ -1324,10 +1325,11 @@ void main() {
     final engine = FlutterLedgerEngine(seedDemoData: true);
     final today = getLocalTodayDateStr();
 
-    // DSL minus bills use platform_discount; `=` total overrides use payment_discount
+    // DSL minus bills use platform_discount; `=` total overrides use payment_discount; undiscounted bills omit 原价
     engine.recordFromDsl('洗衣服 3-1', txDate: today);
     engine.recordFromDsl('里脊饼 5.76-0.15', txDate: today);
     engine.recordFromDsl('牛奶 28 + 排针 15 = 35', txDate: today);
+    engine.recordFromDsl('米线 8.88', txDate: today);
 
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
@@ -1335,6 +1337,37 @@ void main() {
     await tester.tap(find.text('流水与周期'));
     await tester.pumpAndSettle();
 
+    // Verify persistent delete icon, EXPENSE enum, repeated dates inside cards, and redundant 原价 are removed
+    expect(find.byTooltip('删除流水'), findsNothing);
+    expect(find.textContaining('EXPENSE'), findsNothing);
+    expect(find.textContaining('INCOME'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(TransactionCard),
+        matching: find.textContaining(today),
+      ),
+      findsNothing,
+    );
+    expect(find.textContaining('原价 ¥8.88'), findsNothing);
+
+    // Date group header renders compactly with tabular figures
+    final todayDt = DateTime.parse(today);
+    const weekdays = <String>['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    final expectedDateGroup =
+        '${todayDt.month.toString().padLeft(2, '0')}月${todayDt.day.toString().padLeft(2, '0')}日 ${weekdays[todayDt.weekday - 1]} · 4 笔';
+    expect(find.text(expectedDateGroup), findsOneWidget);
+    final groupNetWidget = tester.widget<Text>(find.text('净支 ¥51.49'));
+    expect(
+      groupNetWidget.style?.fontFeatures,
+      contains(const FontFeature.tabularFigures()),
+    );
+    final noDiscNetWidget = tester.widget<Text>(find.text('¥8.88'));
+    expect(
+      noDiscNetWidget.style?.fontFeatures,
+      contains(const FontFeature.tabularFigures()),
+    );
+
+    expect(find.text('原价 ¥3.00'), findsOneWidget);
     expect(find.text('省 ¥1.00'), findsOneWidget);
     expect(find.text('省 ¥0.15'), findsOneWidget);
     expect(find.text('省 ¥8.00'), findsOneWidget);

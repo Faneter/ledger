@@ -4,6 +4,10 @@ import '../ledger_engine.dart';
 import '../ui_helpers.dart';
 import '../widgets/common_ui.dart';
 
+const List<FontFeature> _tabularFigures = <FontFeature>[
+  FontFeature.tabularFigures(),
+];
+
 /// Expandable timeline transaction card with swipe-to-delete and child split-item rebinding.
 class TransactionCard extends StatelessWidget {
   const TransactionCard({
@@ -77,15 +81,19 @@ class TransactionCard extends StatelessWidget {
                                 fontSize: 15,
                               ),
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              '${h['tx_date']} · ${h['tx_type']} · 原价 ¥${h['total_gross']}'
-                              '${isPendingFx ? ' · 待清算(冻结¥${h['hold_amount_cny']})' : ''}',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodySmall
-                                  ?.copyWith(color: cs.onSurfaceVariant),
-                            ),
+                            if (isPendingFx) ...<Widget>[
+                              const SizedBox(height: 3),
+                              Text(
+                                '待清算 (冻结 ¥${h['hold_amount_cny']})',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: cs.onSurfaceVariant,
+                                      fontFeatures: _tabularFigures,
+                                    ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -101,17 +109,38 @@ class TransactionCard extends StatelessWidget {
                               fontWeight: FontWeight.bold,
                               fontSize: 16,
                               color: isIncome ? Colors.green.shade700 : null,
+                              fontFeatures: _tabularFigures,
                             ),
                           ),
-                          if (hasDiscount)
-                            Text(
-                              '省 ¥${(totalDiscountCents / 100).toStringAsFixed(2)}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Colors.green.shade700,
-                                fontWeight: FontWeight.w600,
-                              ),
+                          if (hasDiscount) ...<Widget>[
+                            const SizedBox(height: 2),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  '原价 ¥${h['total_gross']}',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodySmall
+                                      ?.copyWith(
+                                        fontSize: 11,
+                                        color: cs.onSurfaceVariant,
+                                        fontFeatures: _tabularFigures,
+                                      ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '省 ¥${(totalDiscountCents / 100).toStringAsFixed(2)}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.green.shade700,
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: _tabularFigures,
+                                  ),
+                                ),
+                              ],
                             ),
+                          ],
                         ],
                       ),
                       if (isPendingFx)
@@ -120,11 +149,6 @@ class TransactionCard extends StatelessWidget {
                           icon: const Icon(Icons.currency_exchange, size: 20),
                           onPressed: onSettleFx,
                         ),
-                      IconButton(
-                        tooltip: '删除流水',
-                        icon: const Icon(Icons.delete_outline, size: 20),
-                        onPressed: onDelete,
-                      ),
                     ],
                   ),
 
@@ -147,6 +171,7 @@ class TransactionCard extends StatelessWidget {
                                 horizontal: 8,
                                 vertical: 3,
                               ),
+                              fontFeatures: _tabularFigures,
                             )
                         else if (items.length == 1)
                           LedgerBadge(
@@ -238,7 +263,11 @@ class TransactionCard extends StatelessWidget {
                 ),
                 Text(
                   '原价 ¥${it['item_gross']} · 分摊省 ¥${it['allocated_discount']} · 净 ¥${it['item_net']}',
-                  style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: cs.onSurfaceVariant,
+                    fontFeatures: _tabularFigures,
+                  ),
                 ),
               ],
             ),
