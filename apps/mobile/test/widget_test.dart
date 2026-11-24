@@ -1209,20 +1209,25 @@ void main() {
       closeTo(computeMonthTimeProgress(currentYm)!, 1e-6),
     );
 
-    // 3-column single-line footer: replaced repeated "已省" with "今日已花" (highlighted orange when over baseline)
+    // 3-column single-line footer: replaced repeated "已省" with "今日已花", plus daily-pool "今日已花" under 今日生活日均
     expect(find.text('已省 ¥70.03'), findsNothing);
     final totalBudgetText = tester.widget<Text>(find.text('总预算 ¥1500.00'));
     final spentText = tester.widget<Text>(find.text('已支 ¥952.93'));
+    final todayDailyPoolSpentText =
+        tester.widget<Text>(find.text('今日已花 ¥410.62'));
     final todaySpentText = tester.widget<Text>(find.text('今日已花 ¥952.93'));
     final dailyNumText = tester.widget<Text>(find.text('¥$dailyAvail / 天'));
     final totalRemText = tester.widget<Text>(find.text('¥547.07'));
 
+    expect(todayDailyPoolSpentText.style?.color, const Color(0xFFD97706));
+    expect(todayDailyPoolSpentText.style?.fontWeight, FontWeight.w600);
     expect(todaySpentText.style?.color, const Color(0xFFD97706));
     expect(todaySpentText.style?.fontWeight, FontWeight.w600);
 
     for (final w in <Text>[
       totalBudgetText,
       spentText,
+      todayDailyPoolSpentText,
       todaySpentText,
       dailyNumText,
       totalRemText,
@@ -1243,17 +1248,37 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('¥$dailyAvail / 天'), findsOneWidget);
+    expect(find.text('今日已花 ¥430.62'), findsOneWidget);
     expect(find.text('今日已花 ¥972.93'), findsOneWidget);
 
     final extraTxId = (extraTx['header'] as Map<String, dynamic>)['id'] as String;
     engine.updateTransaction(extraTxId, <String, dynamic>{'total_gross': '30.00'});
     await tester.pumpAndSettle();
     expect(find.text('¥$dailyAvail / 天'), findsOneWidget);
+    expect(find.text('今日已花 ¥440.62'), findsOneWidget);
     expect(find.text('今日已花 ¥982.93'), findsOneWidget);
 
     engine.deleteTransaction(extraTxId);
     await tester.pumpAndSettle();
     expect(find.text('¥$dailyAvail / 天'), findsOneWidget);
+    expect(find.text('今日已花 ¥410.62'), findsOneWidget);
+    expect(find.text('今日已花 ¥952.93'), findsOneWidget);
+
+    // Non-daily pool spend affects footer 今日已花 but not daily-pool 今日已花
+    final flexTx = engine.recordManualTransaction(
+      amount: '15.00',
+      budgetPoolId: 'POOL_FLEX',
+      merchantOrNote: '弹性加餐',
+      txDate: today,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('今日已花 ¥410.62'), findsOneWidget);
+    expect(find.text('今日已花 ¥967.93'), findsOneWidget);
+    engine.deleteTransaction(
+      (flexTx['header'] as Map<String, dynamic>)['id'] as String,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('今日已花 ¥410.62'), findsOneWidget);
     expect(find.text('今日已花 ¥952.93'), findsOneWidget);
 
     // Bottom clearance >= 96 prevents +FAB overlap
@@ -1321,8 +1346,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final zeroTodayText = tester.widget<Text>(find.text('今日已花 ¥0.00'));
-    expect(zeroTodayText.style?.color, isNot(const Color(0xFFD97706)));
+    expect(find.text('今日已花 ¥0.00'), findsNWidgets(2));
+    for (final widget in tester.widgetList<Text>(find.text('今日已花 ¥0.00'))) {
+      expect(widget.style?.color, isNot(const Color(0xFFD97706)));
+    }
   });
 
   testWidgets(

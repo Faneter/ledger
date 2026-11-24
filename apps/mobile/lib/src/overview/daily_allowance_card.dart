@@ -17,6 +17,7 @@ class DailyAllowanceCard extends StatelessWidget {
     required this.dailyAvailableAmount,
     required this.remainingDays,
     required this.todaySpentText,
+    this.todayDailyPoolSpentText = '0.00',
     this.isTodayDailyOverBaseline = false,
     required this.totalMonthBudget,
     required this.totalMonthNetSpent,
@@ -31,6 +32,7 @@ class DailyAllowanceCard extends StatelessWidget {
   final String dailyAvailableAmount;
   final int remainingDays;
   final String todaySpentText;
+  final String todayDailyPoolSpentText;
   final bool isTodayDailyOverBaseline;
   final double totalMonthBudget;
   final double totalMonthNetSpent;
@@ -167,49 +169,65 @@ class DailyAllowanceCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Expanded(
-                    child: Tooltip(
-                      message: tooltipMessage,
-                      triggerMode: TooltipTriggerMode.tap,
-                      preferBelow: false,
-                      showDuration: const Duration(seconds: 4),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Tooltip(
+                          message: tooltipMessage,
+                          triggerMode: TooltipTriggerMode.tap,
+                          preferBelow: false,
+                          showDuration: const Duration(seconds: 4),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              Text(
-                                '今日生活日均',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: mutedColor,
-                                ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Text(
+                                    '今日生活日均',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: mutedColor,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.info_outline_rounded,
+                                    size: 13,
+                                    color: mutedColor,
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 4),
-                              Icon(
-                                Icons.info_outline_rounded,
-                                size: 13,
-                                color: mutedColor,
+                              const SizedBox(height: 4),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  '¥$dailyAvailableAmount / 天',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: theme.textTheme.headlineSmall?.copyWith(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                    color: primaryMetricColor,
+                                    fontFeatures: _tabularFigures,
+                                  ),
+                                ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 4),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              '¥$dailyAvailableAmount / 天',
-                              maxLines: 1,
-                              softWrap: false,
-                              style: theme.textTheme.headlineSmall?.copyWith(
-                                fontSize: 22,
-                                fontWeight: FontWeight.w800,
-                                color: primaryMetricColor,
-                                fontFeatures: _tabularFigures,
-                              ),
-                            ),
+                        ),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            '今日已花 ¥$todayDailyPoolSpentText',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: todaySpentFooterStyle,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 12),

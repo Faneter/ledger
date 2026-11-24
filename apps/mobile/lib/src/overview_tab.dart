@@ -149,6 +149,8 @@ class OverviewTab extends StatelessWidget {
                 (todayMetrics['dailyAllowance'] as String?) ?? '0.00',
             remainingDays: remDays,
             todaySpentText: (todayMetrics['todaySpent'] as String?) ?? '0.00',
+            todayDailyPoolSpentText:
+                (todayMetrics['todayDailyPoolSpent'] as String?) ?? '0.00',
             isTodayDailyOverBaseline:
                 todayMetrics['isTodayDailyOverBaseline'] == true,
             totalMonthBudget: totalBudget,
