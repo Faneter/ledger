@@ -35,7 +35,13 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
   String _typeFilter = 'ALL'; // ALL | EXPENSE | INCOME | PENDING_HOLD
   String _targetFilter = 'ALL'; // ALL | POOL:<id> | PROJECT:<id>
   final Set<String> _expandedTxIds = <String>{};
+  final Map<String, bool> _dateGroupExpanded = <String, bool>{};
   final TextEditingController _searchCtrl = TextEditingController();
+
+  bool _isGroupExpanded(String dateStr, String todayStr, bool hasActiveFilter) {
+    return _dateGroupExpanded[dateStr] ??
+        (hasActiveFilter || dateStr == todayStr);
+  }
   int _cachedTxVersion = -1;
   String _cachedKeyword = '';
   String _cachedTypeFilter = 'ALL';
@@ -48,6 +54,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
     if (widget.externalFilterNonce != oldWidget.externalFilterNonce &&
         widget.externalProjectFilter != null) {
       _targetFilter = 'PROJECT:${widget.externalProjectFilter}';
+      _dateGroupExpanded.clear();
       _segmentIndex = 0;
     }
   }
@@ -278,10 +285,15 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
         groups[existingIdx].netExpenseCents += netCents;
       }
     }
+    final todayStr = getLocalTodayDateStr();
+    final hasActiveFilter =
+        _keyword.trim().isNotEmpty || _targetFilter != 'ALL';
     final flatEntries = <Object>[];
     for (final group in groups) {
       flatEntries.add(group);
-      flatEntries.addAll(group.txs);
+      if (_isGroupExpanded(group.dateStr, todayStr, hasActiveFilter)) {
+        flatEntries.addAll(group.txs);
+      }
     }
     const tabularFigures = <FontFeature>[FontFeature.tabularFigures()];
 
@@ -413,38 +425,65 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                   final label = _formatDateGroupLabel(entry.dateStr);
                   final netText =
                       (entry.netExpenseCents / 100).toStringAsFixed(2);
+                  final isExpanded = _isGroupExpanded(
+                    entry.dateStr,
+                    todayStr,
+                    hasActiveFilter,
+                  );
                   return Padding(
-                    padding: EdgeInsets.fromLTRB(2, index == 0 ? 2 : 10, 2, 6),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            '$label · ${entry.txs.length} 笔',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: cs.onSurfaceVariant,
-                                  fontFeatures: tabularFigures,
-                                ),
-                          ),
+                    padding: EdgeInsets.fromLTRB(0, index == 0 ? 0 : 8, 0, 4),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        setState(() {
+                          _dateGroupExpanded[entry.dateStr] = !isExpanded;
+                        });
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 4,
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '净支 ¥$netText',
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelMedium
-                              ?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: cs.onSurfaceVariant,
-                                fontFeatures: tabularFigures,
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              isExpanded
+                                  ? Icons.expand_more_rounded
+                                  : Icons.chevron_right_rounded,
+                              size: 18,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 2),
+                            Expanded(
+                              child: Text(
+                                '$label · ${entry.txs.length} 笔',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelMedium
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: cs.onSurfaceVariant,
+                                      fontFeatures: tabularFigures,
+                                    ),
                               ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '净支 ¥$netText',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelMedium
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: cs.onSurfaceVariant,
+                                    fontFeatures: tabularFigures,
+                                  ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   );
                 }

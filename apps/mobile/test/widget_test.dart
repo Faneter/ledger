@@ -298,6 +298,10 @@ void main() {
     await tester.tap(find.text('流水与周期'));
     await tester.pumpAndSettle();
 
+    expect(find.textContaining('原价 ¥43.00'), findsNothing);
+    await tester.tap(find.text('11月16日 周一 · 1 笔'));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.textContaining('原价 ¥43.00'));
     await tester.pumpAndSettle();
 
@@ -766,6 +770,9 @@ void main() {
     expect(engine.settings['fx_default_hold_ratio'], '1.030');
 
     await tester.tap(find.text('流水与周期'));
+    await tester.pumpAndSettle();
+    expect(find.text('Web同步晚餐'), findsNothing);
+    await tester.tap(find.text('11月16日 周一 · 1 笔'));
     await tester.pumpAndSettle();
     expect(find.text('Web同步晚餐'), findsOneWidget);
 
@@ -1330,6 +1337,7 @@ void main() {
     engine.recordFromDsl('里脊饼 5.76-0.15', txDate: today);
     engine.recordFromDsl('牛奶 28 + 排针 15 = 35', txDate: today);
     engine.recordFromDsl('米线 8.88', txDate: today);
+    engine.recordFromDsl('历史早餐 6.00', txDate: '2026-11-01');
 
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
@@ -1447,5 +1455,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('省 ¥0.65'), findsOneWidget);
     expect(find.textContaining('省 ¥9.30'), findsOneWidget);
+
+    // Non-today date groups start collapsed by default, auto-expand on search, and toggle on tap
+    expect(find.text('历史早餐'), findsNothing);
+    await tester.enterText(find.byType(TextField).first, '历史');
+    await tester.pumpAndSettle();
+    expect(find.text('历史早餐'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '');
+    await tester.pumpAndSettle();
+    expect(find.text('历史早餐'), findsNothing);
+
+    await tester.dragUntilVisible(
+      find.text('11月01日 周日 · 1 笔'),
+      find.byType(CustomScrollView),
+      const Offset(0, -200),
+    );
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -150));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('11月01日 周日 · 1 笔'));
+    await tester.pumpAndSettle();
+    expect(find.text('历史早餐'), findsOneWidget);
+    await tester.tap(find.text('11月01日 周日 · 1 笔'));
+    await tester.pumpAndSettle();
+    expect(find.text('历史早餐'), findsNothing);
   });
 }
