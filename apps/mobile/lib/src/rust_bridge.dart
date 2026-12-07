@@ -366,6 +366,20 @@ class HybridLogicalClock {
   int get lastPhysicalTimeMs => _lastPhysicalTimeMs;
   int get counter => _counter;
 
+  /// Restores persisted HLC watermark monotonicity across cold starts after oplog compaction.
+  void restoreWatermark({
+    required int lastPhysicalTimeMs,
+    required int counter,
+  }) {
+    if (lastPhysicalTimeMs > _lastPhysicalTimeMs) {
+      _lastPhysicalTimeMs = lastPhysicalTimeMs;
+      _counter = counter;
+    } else if (lastPhysicalTimeMs == _lastPhysicalTimeMs &&
+        counter > _counter) {
+      _counter = counter;
+    }
+  }
+
   String now([int? physicalTimeMs]) {
     final pt = physicalTimeMs ?? DateTime.now().millisecondsSinceEpoch;
     final res = _bridge.hlcNow(

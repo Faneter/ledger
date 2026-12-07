@@ -1,6 +1,20 @@
 part of '../ledger_engine.dart';
 
+const int defaultRetainSyncedOplogs = 200;
+
 mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
+  /// Compacts already-synced oplog entries beyond [retainRecentSynced],
+  /// keeping all pending unsynced ops intact and adjusting [syncedOplogCount].
+  @override
+  int compactSyncedOplog({int retainRecentSynced = defaultRetainSyncedOplogs}) {
+    final keep = retainRecentSynced < 0 ? 0 : retainRecentSynced;
+    final syncedLen = syncedOplogCount.clamp(0, syncOplog.length);
+    if (syncedLen <= keep) return 0;
+    final dropCount = syncedLen - keep;
+    syncOplog.removeRange(0, dropCount);
+    syncedOplogCount = syncedLen - dropCount;
+    return dropCount;
+  }
   List<Map<String, dynamic>> _sanitizeIncomingOps(
     List<Map<String, dynamic>> ops,
   ) {
@@ -253,6 +267,7 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
             .toList();
       }
       syncedOplogCount = syncOplog.length;
+      compactSyncedOplog();
       lastSyncAt = _nowIso();
       lastSyncError = null;
 
@@ -314,6 +329,7 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
             .toList();
       }
       syncedOplogCount = syncOplog.length;
+      compactSyncedOplog();
       lastSyncAt = _nowIso();
       return <String, dynamic>{
         'success': true,
@@ -345,6 +361,7 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
       serverEpochId = null;
       serverResetDetected = false;
       syncedOplogCount = syncOplog.length;
+      compactSyncedOplog();
       lastSyncAt = _nowIso();
       lastSyncError = null;
       return <String, dynamic>{

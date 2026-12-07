@@ -71,6 +71,8 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
       'lastSyncAt': lastSyncAt,
       'lastSyncError': lastSyncError,
       'syncedOplogCount': syncedOplogCount,
+      'hlcLastPhysicalTimeMs': hlc.lastPhysicalTimeMs,
+      'hlcCounter': hlc.counter,
       'conflicts': List<Map<String, dynamic>>.of(conflicts),
       'dismissedRecurringRuleIds': dismissedRecurringRuleIds.toList(),
       'txSeq': _txSeq,
@@ -83,7 +85,7 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
   void scheduleSave() {
     if (_batchDepth > 0) {
       _batchDirty = true;
-      _monthlyStatusCache.clear();
+      _clearReadCaches();
       return;
     }
     _persistGeneration += 1;
@@ -187,6 +189,10 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
       if (decoded is! Map) return;
       final map = Map<String, dynamic>.from(decoded);
       importFullSyncBundle(map);
+      hlc.restoreWatermark(
+        lastPhysicalTimeMs: _asInt(map['hlcLastPhysicalTimeMs']),
+        counter: _asInt(map['hlcCounter']),
+      );
       if (map['serverUrl'] is String &&
           (map['serverUrl'] as String).trim().isNotEmpty) {
         serverUrl = (map['serverUrl'] as String).trim();
@@ -200,6 +206,7 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
         0,
         syncOplog.length,
       );
+      compactSyncedOplog();
       if (map['conflicts'] is List) {
         conflicts = (map['conflicts'] as List<dynamic>)
             .whereType<Map<dynamic, dynamic>>()

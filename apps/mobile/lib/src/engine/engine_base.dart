@@ -34,6 +34,20 @@ abstract class _LedgerEngineBase {
   int _cachedMonthlyVersion = -1;
   final Map<String, List<Map<String, dynamic>>> _monthlyStatusCache =
       <String, List<Map<String, dynamic>>>{};
+  int _cachedOverviewMetricsVersion = -1;
+  final Map<String, Map<String, dynamic>> _overviewMetricsCache =
+      <String, Map<String, dynamic>>{};
+  int _cachedRecentTxVersion = -1;
+  List<Map<String, dynamic>>? _cachedSortedActiveTxs;
+
+  void _clearReadCaches() {
+    _monthlyStatusCache.clear();
+    _overviewMetricsCache.clear();
+    _cachedSortedActiveTxs = null;
+    _cachedMonthlyVersion = -1;
+    _cachedOverviewMetricsVersion = -1;
+    _cachedRecentTxVersion = -1;
+  }
 
   List<Map<String, dynamic>> budgetPools = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> monthlyBudgets = <Map<String, dynamic>>[];
@@ -81,7 +95,7 @@ abstract class _LedgerEngineBase {
 
   void notifyListeners() {
     _stateVersion += 1;
-    _monthlyStatusCache.clear();
+    _clearReadCaches();
     for (final listener in _listeners.toList()) {
       listener();
     }
@@ -106,6 +120,7 @@ abstract class _LedgerEngineBase {
   }
   void _recomputeSeqWatermarks();
   void recomputeSubsequentRolloversFrom(String sourceYearMonth);
+  int compactSyncedOplog({int retainRecentSynced = defaultRetainSyncedOplogs});
   Map<String, dynamic> exportFullSyncBundle();
   Map<String, int> importFullSyncBundle(Map<String, dynamic> rawMap);
   void _applyAcceptedOp(Map<String, dynamic> op);

@@ -1,0 +1,204 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:geek_ledger_mobile/main.dart';
+import 'package:geek_ledger_mobile/src/ledger_engine.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'test_helpers.dart';
+
+void main() {
+  testWidgets(
+      'SettingsPage supports system/light/dark theme, Monet dynamic color, FX settings, and automatic month-end balance rollover',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    final todayDt = DateTime.parse(getLocalTodayDateStr());
+    final prevMonthDt = DateTime(todayDt.year, todayDt.month - 1, 1);
+    final currMonthDt = DateTime(todayDt.year, todayDt.month, 1);
+    final prevYm = formatYm(prevMonthDt);
+    final currYm = formatYm(currMonthDt);
+    final currMonthLabel = '${currMonthDt.month}月';
+
+    final engine = FlutterLedgerEngine();
+    engine.upsertBudgetPool(
+      id: 'POOL_DAILY',
+      name: '高频饮食池',
+      poolType: 'DAILY',
+      rolloverStrategy: 'ACCUMULATE',
+      isMonthlyBudget: true,
+    );
+    engine.setMonthlyBudget(
+      yearMonth: prevYm,
+      poolId: 'POOL_DAILY',
+      baseAllocation: '500.00',
+    );
+    engine.recordManualTransaction(
+      amount: '120.00',
+      budgetPoolId: 'POOL_DAILY',
+      merchantOrNote: '食堂聚餐',
+      txDate: '$prevYm-10',
+    );
+
+    const monetArgb = 0xFF8B5CF6;
+    await tester.pumpWidget(
+      GeekLedgerApp(
+        engine: engine,
+        monetSeedArgb: monetArgb,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Default themeMode is ThemeMode.system & Monet color is active
+    var appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(appWidget.themeMode, ThemeMode.system);
+    final monetPrimary = appWidget.theme!.colorScheme.primary;
+
+    // Open Settings via top-right Settings icon
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('外观与主题'), findsOneWidget);
+    expect(find.text('外币默认参数'), findsOneWidget);
+    expect(find.text('已从系统壁纸提取动态主题色'), findsOneWidget);
+
+    // Switch theme mode to 深色
+    await tester.tap(find.text('深色'));
+    await tester.pumpAndSettle();
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(appWidget.themeMode, ThemeMode.dark);
+    expect(engine.themeModePreference, 'dark');
+
+    // Toggle off Monet color -> switches back to fallback teal seed
+    await tester.tap(find.text('莫奈取色 (Material You)'));
+    await tester.pumpAndSettle();
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(engine.useMonetColor, isFalse);
+    expect(appWidget.theme!.colorScheme.primary, isNot(monetPrimary));
+
+    // Update FX settings from SettingsPage
+    final holdField = find.widgetWithText(TextField, '默认冻结比例 (%)');
+    await tester.ensureVisible(holdField);
+    await tester.enterText(holdField, '105');
+    final fxSaveBtn = find.text('保存');
+    await tester.ensureVisible(fxSaveBtn);
+    await tester.tap(fxSaveBtn);
+    await tester.pumpAndSettle();
+    expect(engine.settings['fx_default_hold_ratio'], '1.050');
+
+    // Return to Overview and switch month prevYm -> currYm: rollover happens automatically!
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(prevYm));
+    await tester.pumpAndSettle();
+    if (currMonthDt.year != prevMonthDt.year) {
+      await tester.tap(find.byTooltip('下一年'));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text(currMonthLabel));
+    await tester.pumpAndSettle();
+
+    expect(find.text(currYm), findsOneWidget);
+    await tester.tap(find.text('预算与专项'));
+    await tester.pumpAndSettle();
+    // 500.00 base + 380.00 rolled-over remaining = 880.00 available
+    expect(find.text('总额 ¥880.00'), findsOneWidget);
+
+    // Retroactive expense of ¥30.00 in prevYm updates currYm rolled-over balance to 850.00 automatically
+    engine.recordManualTransaction(
+      amount: '30.00',
+      budgetPoolId: 'POOL_DAILY',
+      merchantOrNote: '补记宵夜',
+      txDate: '$prevYm-15',
+    );
+    await tester.pumpWidget(
+      GeekLedgerApp(
+        key: const ValueKey<String>('reopened'),
+        engine: engine,
+        monetSeedArgb: monetArgb,
+      ),
+    );
+    await tester.pumpAndSettle();
+    if (find.text(prevYm).evaluate().isNotEmpty) {
+      await tester.tap(find.text(prevYm));
+      await tester.pumpAndSettle();
+      if (currMonthDt.year != prevMonthDt.year) {
+        await tester.tap(find.byTooltip('下一年'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text(currMonthLabel));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text(currYm), findsOneWidget);
+    await tester.tap(find.text('预算与专项'));
+    await tester.pumpAndSettle();
+    expect(find.text('总额 ¥850.00'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Pure-Dart reactive listeners update UI automatically, debounced Isolate persistence writes without blocking, and SettingsPage respects MediaQuery reduceMotion',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    final tempDir = Directory.systemTemp.createTempSync('geek_ledger_async_');
+    addTearDown(() {
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    });
+    final statePath =
+        '${tempDir.path}${Platform.pathSeparator}async_state.json';
+
+    final engine = FlutterLedgerEngine(storageFilePath: statePath);
+    addTearDown(engine.dispose);
+    var notifyCount = 0;
+    void listener() => notifyCount += 1;
+    engine.addListener(listener);
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(360, 780),
+          disableAnimations: true,
+        ),
+        child: GeekLedgerApp(engine: engine),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('预算与专项'));
+    await tester.pumpAndSettle();
+
+    // Mutate engine directly without calling onEngineChanged(): ListenableBuilder updates BudgetsTab
+    engine.upsertBudgetPool(
+      id: 'POOL_DAILY',
+      name: '异步餐饮池',
+      poolType: 'DAILY',
+      isMonthlyBudget: true,
+    );
+    engine.setMonthlyBudget(
+      yearMonth: getLocalTodayDateStr().substring(0, 7),
+      poolId: 'POOL_DAILY',
+      baseAllocation: '600.00',
+    );
+    expect(notifyCount, greaterThanOrEqualTo(2));
+
+    // Pumping settles the 60ms debounce timer in FakeAsync, kicking off Isolate.run disk write
+    await tester.pumpAndSettle(const Duration(milliseconds: 150));
+    expect(find.text('异步餐饮池'), findsOneWidget);
+
+    // Wait for the spawned Isolate.run write to complete on real time
+    await tester.runAsync(() async {
+      await engine.flushPendingSaves();
+    });
+    expect(File(statePath).existsSync(), isTrue);
+    final reloaded = FlutterLedgerEngine(storageFilePath: statePath);
+    expect(reloaded.budgetPools.length, 1);
+    expect(reloaded.budgetPools.first['name'], '异步餐饮池');
+
+    // Open Settings via sync pill under reduceMotion/disableAnimations
+    expect(find.text('待传 2'), findsOneWidget);
+    await tester.tap(find.text('待传 2'));
+    await tester.pumpAndSettle();
+    expect(find.text('云同步与服务器'), findsOneWidget);
+
+    engine.removeListener(listener);
+  });
+}

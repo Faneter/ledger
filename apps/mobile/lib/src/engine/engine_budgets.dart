@@ -477,7 +477,18 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     String yearMonth, [
     String? currentDate,
   ]) {
-    final targetDate = currentDate ?? getLocalTodayDateStr();
+    final targetDate = (currentDate ?? getLocalTodayDateStr()).trim();
+    final cacheKey = '$yearMonth|$targetDate';
+    if (_cachedOverviewMetricsVersion == _stateVersion) {
+      final cached = _overviewMetricsCache[cacheKey];
+      if (cached != null) {
+        return Map<String, dynamic>.of(cached);
+      }
+    } else {
+      _overviewMetricsCache.clear();
+      _cachedOverviewMetricsVersion = _stateVersion;
+    }
+
     final isCurrentMonth = targetDate.startsWith(yearMonth);
     final statuses = getMonthlyBudgetStatus(yearMonth);
     final dailyList =
@@ -530,7 +541,7 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     final isTodayDailyOverBaseline = todayDailyPoolSpentCents > BigInt.zero &&
         todayDailyPoolSpentCents > dailyAllowanceCents;
 
-    return <String, dynamic>{
+    final result = <String, dynamic>{
       'dailyPoolId': dailyPoolId,
       'dailyPoolName': dailyRow?['pool_name'] as String?,
       'remainingDays': remainingDays,
@@ -541,23 +552,32 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
       'todayDailyPoolSpent': _FixedMath.fromCents(todayDailyPoolSpentCents),
       'isTodayDailyOverBaseline': isTodayDailyOverBaseline,
     };
+    _overviewMetricsCache[cacheKey] = result;
+    return Map<String, dynamic>.of(result);
   }
 
   List<Map<String, dynamic>> getRecentTransactions([int limit = 50]) {
-    final active = transactions
-        .where(
-          (tx) => (tx['header'] as Map<String, dynamic>)['is_deleted'] != true,
-        )
-        .toList();
-    active.sort((a, b) {
-      final ah = a['header'] as Map<String, dynamic>;
-      final bh = b['header'] as Map<String, dynamic>;
-      final cmpDate =
-          (bh['tx_date'] as String).compareTo(ah['tx_date'] as String);
-      if (cmpDate != 0) return cmpDate;
-      return (bh['created_at'] as String).compareTo(ah['created_at'] as String);
-    });
-    return active.take(limit).map(_cloneMap).toList();
+    if (_cachedRecentTxVersion != _stateVersion ||
+        _cachedSortedActiveTxs == null) {
+      final active = transactions
+          .where(
+            (tx) =>
+                (tx['header'] as Map<String, dynamic>)['is_deleted'] != true,
+          )
+          .toList();
+      active.sort((a, b) {
+        final ah = a['header'] as Map<String, dynamic>;
+        final bh = b['header'] as Map<String, dynamic>;
+        final cmpDate =
+            (bh['tx_date'] as String).compareTo(ah['tx_date'] as String);
+        if (cmpDate != 0) return cmpDate;
+        return (bh['created_at'] as String)
+            .compareTo(ah['created_at'] as String);
+      });
+      _cachedSortedActiveTxs = active;
+      _cachedRecentTxVersion = _stateVersion;
+    }
+    return _cachedSortedActiveTxs!.take(limit).map(_cloneMap).toList();
   }
 
   /// Returns all non-deleted transactions waiting for Mastercard FX settlement.
