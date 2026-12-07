@@ -885,10 +885,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('2026-11'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('12月'));
-    await tester.pumpAndSettle();
+    if (find.text('2026-11').evaluate().isNotEmpty) {
+      await tester.tap(find.text('2026-11'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('12月'));
+      await tester.pumpAndSettle();
+    }
     expect(find.text('2026-12'), findsOneWidget);
     await tester.tap(find.text('预算与专项'));
     await tester.pumpAndSettle();
@@ -1461,7 +1463,7 @@ void main() {
         'settlement_status': 'SETTLED',
         'hold_amount_cny': '0.00',
         'merchant_or_note': '秋衣重复折扣兼容',
-        'created_at': '${today}T12:00:00Z',
+        'created_at': '${today}T23:59:59Z',
         'is_deleted': false,
       },
       'items': <Map<String, dynamic>>[

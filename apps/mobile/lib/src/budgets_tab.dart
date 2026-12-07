@@ -61,18 +61,20 @@ class _BudgetsTabState extends State<BudgetsTab> {
 
     if (result == null) return;
     try {
-      engine.upsertBudgetPool(
-        id: poolId,
-        name: result.name,
-        rolloverStrategy: result.rolloverStrategy,
-        description: result.description.isEmpty ? null : result.description,
-        isMonthlyBudget: true,
-      );
-      engine.setMonthlyBudget(
-        yearMonth: selectedMonth,
-        poolId: poolId,
-        baseAllocation: result.baseAllocation,
-      );
+      engine.runBatch(() {
+        engine.upsertBudgetPool(
+          id: poolId,
+          name: result.name,
+          rolloverStrategy: result.rolloverStrategy,
+          description: result.description.isEmpty ? null : result.description,
+          isMonthlyBudget: true,
+        );
+        engine.setMonthlyBudget(
+          yearMonth: selectedMonth,
+          poolId: poolId,
+          baseAllocation: result.baseAllocation,
+        );
+      });
       widget.onEngineChanged();
       if (context.mounted) {
         showLedgerSnackBar(

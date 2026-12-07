@@ -208,6 +208,25 @@ mixin _LedgerEngineRulesProjectsMixin
   /// Computes spent, target, remaining and tx counts per project tag.
   Map<String, dynamic> getProjectTagsSummary([String? currentDateStr]) {
     final today = currentDateStr ?? getLocalTodayDateStr();
+    final spentByTag = <String, BigInt>{};
+    final txCountByTag = <String, int>{};
+    for (final tx in transactions) {
+      final h = tx['header'] as Map<String, dynamic>;
+      if (h['is_deleted'] == true || h['tx_type'] != 'EXPENSE') continue;
+      final items = tx['items'] as List<dynamic>;
+      final seenTagsInTx = <String>{};
+      for (final rawItem in items) {
+        final it = rawItem as Map<String, dynamic>;
+        final tagId = it['project_tag_id'] as String?;
+        if (tagId == null) continue;
+        spentByTag[tagId] = (spentByTag[tagId] ?? BigInt.zero) +
+            _FixedMath.toCents(_bridge, it['item_net'] as Object);
+        if (seenTagsInTx.add(tagId)) {
+          txCountByTag[tagId] = (txCountByTag[tagId] ?? 0) + 1;
+        }
+      }
+    }
+
     var totalTargetCents = BigInt.zero;
     var totalSpentCents = BigInt.zero;
     final rows = <Map<String, dynamic>>[];
@@ -222,23 +241,8 @@ mixin _LedgerEngineRulesProjectsMixin
           ? _FixedMath.toCents(_bridge, targetStr)
           : BigInt.zero;
 
-      var tagSpentCents = BigInt.zero;
-      var txCount = 0;
-      for (final tx in transactions) {
-        final h = tx['header'] as Map<String, dynamic>;
-        if (h['is_deleted'] == true || h['tx_type'] != 'EXPENSE') continue;
-        final items = tx['items'] as List<dynamic>;
-        var matched = false;
-        for (final rawItem in items) {
-          final it = rawItem as Map<String, dynamic>;
-          if (it['project_tag_id'] == tagId) {
-            matched = true;
-            tagSpentCents +=
-                _FixedMath.toCents(_bridge, it['item_net'] as Object);
-          }
-        }
-        if (matched) txCount += 1;
-      }
+      final tagSpentCents = spentByTag[tagId] ?? BigInt.zero;
+      final txCount = txCountByTag[tagId] ?? 0;
 
       totalTargetCents += targetCents;
       totalSpentCents += tagSpentCents;

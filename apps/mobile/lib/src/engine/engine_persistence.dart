@@ -51,10 +51,19 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
     }
   }
 
-  String _encodeDiskSnapshot() {
-    final snapshot = <String, dynamic>{
+  Map<String, dynamic> _buildDiskSnapshotMap() {
+    return <String, dynamic>{
       'schemaVersion': 1,
-      ...exportFullSyncBundle(),
+      'nodeId': hlc.nodeId,
+      'exportedAt': _nowIso(),
+      'budgetPools': List<Map<String, dynamic>>.of(budgetPools),
+      'monthlyBudgets': List<Map<String, dynamic>>.of(monthlyBudgets),
+      'categories': List<Map<String, dynamic>>.of(categories),
+      'projectTags': List<Map<String, dynamic>>.of(projectTags),
+      'recurringRules': List<Map<String, dynamic>>.of(recurringRules),
+      'transactions': List<Map<String, dynamic>>.of(transactions),
+      'settings': Map<String, String>.from(settings),
+      'oplogs': List<Map<String, dynamic>>.of(syncOplog),
       'serverUrl': serverUrl,
       'serverEpochId': serverEpochId,
       'serverResetDetected': serverResetDetected,
@@ -62,17 +71,21 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
       'lastSyncAt': lastSyncAt,
       'lastSyncError': lastSyncError,
       'syncedOplogCount': syncedOplogCount,
-      'conflicts': _cloneListOfMaps(conflicts),
+      'conflicts': List<Map<String, dynamic>>.of(conflicts),
       'dismissedRecurringRuleIds': dismissedRecurringRuleIds.toList(),
       'txSeq': _txSeq,
       'itemSeq': _itemSeq,
     };
-    return jsonEncode(snapshot);
   }
 
   /// Marks state dirty, notifies listeners synchronously, and schedules debounced Isolate persistence.
   @override
   void scheduleSave() {
+    if (_batchDepth > 0) {
+      _batchDirty = true;
+      _monthlyStatusCache.clear();
+      return;
+    }
     _persistGeneration += 1;
     notifyListeners();
     if (_suppressPersist || _storageFilePath == null || _isDisposed) return;
@@ -94,9 +107,13 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
     if (gen <= _persistedGeneration && File(path).existsSync()) {
       return;
     }
-    final encoded = _encodeDiskSnapshot();
+    final snapshot = _buildDiskSnapshotMap();
     final future = Isolate.run(
-      () => _writeAtomicFileSync(path, encoded, '$path.$gen.bg.tmp'),
+      () => _encodeAndWriteAtomicFileSync(
+        path,
+        snapshot,
+        '$path.$gen.bg.tmp',
+      ),
     );
     _activePersistFuture = future;
     future.then((_) {
@@ -147,10 +164,9 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
     if (_suppressPersist || path == null) return;
     final gen = ++_persistGeneration;
     try {
-      final encoded = _encodeDiskSnapshot();
-      _writeAtomicFileSync(
+      _encodeAndWriteAtomicFileSync(
         path,
-        encoded,
+        _buildDiskSnapshotMap(),
         '$path.sync.tmp',
       );
       _persistedGeneration = gen;

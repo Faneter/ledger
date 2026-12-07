@@ -24,6 +24,14 @@ void _writeAtomicFileSync(String path, String encoded, String tmpPath) {
   }
 }
 
+void _encodeAndWriteAtomicFileSync(
+  String path,
+  Map<String, dynamic> snapshot,
+  String tmpPath,
+) {
+  _writeAtomicFileSync(path, jsonEncode(snapshot), tmpPath);
+}
+
 Future<Map<String, dynamic>> _defaultJsonHttpPost(
   Uri uri,
   Map<String, dynamic> body,
@@ -62,11 +70,24 @@ Future<Map<String, dynamic>> _defaultJsonHttpPost(
   }
 }
 
-/// Deep-copies a JSON-compatible dynamic structure.
-dynamic _deepClone(dynamic value) => jsonDecode(jsonEncode(value));
+/// Recursively deep-copies JSON-compatible maps and lists without serialization overhead.
+dynamic _deepClone(dynamic value) {
+  if (value is Map) {
+    return <String, dynamic>{
+      for (final entry in value.entries)
+        entry.key.toString(): _deepClone(entry.value),
+    };
+  }
+  if (value is List) {
+    return value.map(_deepClone).toList(growable: true);
+  }
+  return value;
+}
 
 Map<String, dynamic> _cloneMap(Map<String, dynamic> map) =>
-    Map<String, dynamic>.from(_deepClone(map) as Map<dynamic, dynamic>);
+    <String, dynamic>{
+      for (final entry in map.entries) entry.key: _deepClone(entry.value),
+    };
 
 List<Map<String, dynamic>> _cloneListOfMaps(
   List<Map<String, dynamic>> list,
@@ -106,7 +127,27 @@ String? _asNullableStr(dynamic v) {
 
 /// Exact integer-cents fixed-point helpers (zero binary floating point).
 class _FixedMath {
+  static final RegExp _canonicalCnyPattern = RegExp(r'^-?\d+(?:\.\d{1,2})?$');
+
   static BigInt toCents(RustCoreBridge bridge, Object value) {
+    if (value is String) {
+      final trimmed = value.trim();
+      if (_canonicalCnyPattern.hasMatch(trimmed)) {
+        final neg = trimmed.startsWith('-');
+        final body = neg ? trimmed.substring(1) : trimmed;
+        final dotIdx = body.indexOf('.');
+        final BigInt cents;
+        if (dotIdx == -1) {
+          cents = BigInt.parse(body) * BigInt.from(100);
+        } else {
+          final intPart = body.substring(0, dotIdx);
+          final fracPart = body.substring(dotIdx + 1);
+          final fracPadded = fracPart.length == 1 ? '${fracPart}0' : fracPart;
+          cents = BigInt.parse('$intPart$fracPadded');
+        }
+        return neg ? -cents : cents;
+      }
+    }
     final formatted = bridge.formatCny(value);
     return BigInt.parse(formatted.replaceAll('.', ''));
   }

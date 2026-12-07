@@ -218,36 +218,47 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     }
   }
 
+  static void _noopEngineChanged() {}
+
   Widget _buildTabBody(FlutterLedgerEngine engine) {
-    return ListenableBuilder(
-      listenable: _engineNotifier,
-      builder: (context, _) => IndexedStack(
-        index: _tabIndex,
-        children: <Widget>[
-          OverviewTab(
+    return IndexedStack(
+      index: _tabIndex,
+      children: <Widget>[
+        _VisibilityGatedTab(
+          listenable: _engineNotifier,
+          isVisible: _tabIndex == 0,
+          builder: (context) => OverviewTab(
             engine: engine,
             selectedMonth: _selectedMonth,
             onSettleFx: _showSettleFxDialog,
             onPullSync: _pullSync,
-            onEngineChanged: _refresh,
+            onEngineChanged: _noopEngineChanged,
           ),
-          TimelineAndRecurringTab(
+        ),
+        _VisibilityGatedTab(
+          listenable: _engineNotifier,
+          isVisible: _tabIndex == 1,
+          builder: (context) => TimelineAndRecurringTab(
             engine: engine,
             onSettleFx: _showSettleFxDialog,
             onPullSync: _pullSync,
-            onEngineChanged: _refresh,
+            onEngineChanged: _noopEngineChanged,
             externalProjectFilter: _projectFilterTagId,
             externalFilterNonce: _projectFilterNonce,
           ),
-          BudgetsTab(
+        ),
+        _VisibilityGatedTab(
+          listenable: _engineNotifier,
+          isVisible: _tabIndex == 2,
+          builder: (context) => BudgetsTab(
             engine: engine,
             selectedMonth: _selectedMonth,
             onPullSync: _pullSync,
-            onEngineChanged: _refresh,
+            onEngineChanged: _noopEngineChanged,
             onFilterByProject: _jumpToProjectTimeline,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -340,5 +351,63 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
         ],
       ),
     );
+  }
+}
+
+class _VisibilityGatedTab extends StatefulWidget {
+  const _VisibilityGatedTab({
+    required this.listenable,
+    required this.isVisible,
+    required this.builder,
+  });
+
+  final Listenable listenable;
+  final bool isVisible;
+  final WidgetBuilder builder;
+
+  @override
+  State<_VisibilityGatedTab> createState() => _VisibilityGatedTabState();
+}
+
+class _VisibilityGatedTabState extends State<_VisibilityGatedTab> {
+  bool _dirty = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.listenable.addListener(_handleChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _VisibilityGatedTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.listenable != widget.listenable) {
+      oldWidget.listenable.removeListener(_handleChange);
+      widget.listenable.addListener(_handleChange);
+    }
+    if (!oldWidget.isVisible && widget.isVisible && _dirty) {
+      _dirty = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.listenable.removeListener(_handleChange);
+    super.dispose();
+  }
+
+  void _handleChange() {
+    if (!mounted) return;
+    if (widget.isVisible) {
+      _dirty = false;
+      setState(() {});
+    } else {
+      _dirty = true;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return widget.builder(context);
   }
 }

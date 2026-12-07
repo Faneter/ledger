@@ -28,6 +28,8 @@ abstract class _LedgerEngineBase {
   int _persistGeneration = 0;
   int _persistedGeneration = 0;
   bool _isDisposed = false;
+  int _batchDepth = 0;
+  bool _batchDirty = false;
   int _stateVersion = 0;
   int _cachedMonthlyVersion = -1;
   final Map<String, List<Map<String, dynamic>>> _monthlyStatusCache =
@@ -87,6 +89,21 @@ abstract class _LedgerEngineBase {
 
   void saveToDisk();
   void scheduleSave();
+
+  /// Coalesces multiple consecutive state mutations into a single listener notification
+  /// and disk persistence cycle while still clearing derived caches immediately.
+  void runBatch(void Function() action) {
+    _batchDepth += 1;
+    try {
+      action();
+    } finally {
+      _batchDepth -= 1;
+      if (_batchDepth == 0 && _batchDirty) {
+        _batchDirty = false;
+        scheduleSave();
+      }
+    }
+  }
   void _recomputeSeqWatermarks();
   void recomputeSubsequentRolloversFrom(String sourceYearMonth);
   Map<String, dynamic> exportFullSyncBundle();
