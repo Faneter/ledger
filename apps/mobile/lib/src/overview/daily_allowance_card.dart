@@ -27,6 +27,28 @@ String _formatCompactSignedCurrency(double value) {
   return '$sign¥$compact';
 }
 
+Widget _buildUnifiedHeroCard(
+  BuildContext context, {
+  required Widget child,
+}) {
+  final cs = Theme.of(context).colorScheme;
+  return Card(
+    margin: EdgeInsets.zero,
+    elevation: 0,
+    color: cs.surfaceContainerLow,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+      side: BorderSide(
+        color: cs.outlineVariant.withValues(alpha: 0.7),
+      ),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(18),
+      child: child,
+    ),
+  );
+}
+
 /// Progress bar for Today's Decision Card comparing today's daily-pool spend
 /// against today's non-negative daily baseline, switching to warning + overflow
 /// segments with a baseline redline marker when overspent.
@@ -40,8 +62,8 @@ class DailyBudgetProgressBar extends StatelessWidget {
     required this.warningColor,
     required this.overflowColor,
     required this.trackColor,
-    this.barHeight = 10.0,
-    this.markerOverhang = 2.5,
+    this.barHeight = 11.0,
+    this.markerOverhang = 3.0,
   });
 
   final String label;
@@ -332,7 +354,7 @@ class MonthlyOverviewCard extends StatelessWidget {
     final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
 
-    final mutedColor = cs.onPrimaryContainer.withValues(alpha: 0.78);
+    final mutedColor = cs.onSurfaceVariant;
     final mintBarColor = isDark
         ? const Color(0xFF34D399).withValues(alpha: 0.85)
         : const Color(0xFF6EE7B7);
@@ -341,9 +363,7 @@ class MonthlyOverviewCard extends StatelessWidget {
     final mintPillBg = isDark
         ? const Color(0xFF065F46).withValues(alpha: 0.65)
         : const Color(0xFFD1FAE5);
-    final rolloverBadgeBg =
-        cs.onPrimaryContainer.withValues(alpha: isDark ? 0.16 : 0.10);
-    final trackColor = cs.surface.withValues(alpha: isDark ? 0.35 : 0.55);
+    final trackColor = cs.surfaceContainerHighest;
     final barSpentColor = poolHealthColor(
       context,
       remaining: totalMonthRemaining,
@@ -377,9 +397,9 @@ class MonthlyOverviewCard extends StatelessWidget {
             .clamp(0.0, (1.0 - spentRatio).clamp(0.0, 1.0))
         : 0.0;
 
-    final showRolloverBadge =
+    final showRolloverInline =
         hasMonthlyRollover && totalMonthRollover.abs() >= 0.005;
-    final rolloverBadgeLabel = totalMonthRollover >= 0
+    final rolloverInlineLabel = totalMonthRollover >= 0
         ? '含滚存 ${_formatCompactSignedCurrency(totalMonthRollover)}'
         : '含抵扣 ${_formatCompactSignedCurrency(totalMonthRollover)}';
 
@@ -389,191 +409,236 @@ class MonthlyOverviewCard extends StatelessWidget {
         ? Colors.amber.shade900.withValues(alpha: 0.45)
         : Colors.amber.shade100;
     final holdFg = isDark ? Colors.amber.shade200 : Colors.amber.shade900;
+    final footerStyle = theme.textTheme.bodySmall?.copyWith(
+      fontSize: 13,
+      color: mutedColor,
+      fontFeatures: _tabularFigures,
+    );
 
     return Semantics(
       container: true,
       label:
           '全月总览，剩 $remainingDays 天，余 $totalRemainingDisplay，总额 ¥$totalMonthBudgetText，$remainingPercentLabel，已支净额 ¥$totalMonthNetSpentText',
-      child: Card(
-        margin: EdgeInsets.zero,
-        color: cs.primaryContainer,
-        elevation: 0,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              // 1. Top Row: Title + optional rollover badge (left) | Savings pill (right)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  Expanded(
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        Text(
-                          '全月总览 · 剩 $remainingDays 天',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: cs.onPrimaryContainer,
-                            fontFeatures: _tabularFigures,
-                          ),
-                        ),
-                        if (showRolloverBadge)
-                          LedgerBadge(
-                            label: rolloverBadgeLabel,
-                            backgroundColor: rolloverBadgeBg,
-                            foregroundColor: cs.onPrimaryContainer,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            fontFeatures: _tabularFigures,
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () => _showSavingsBreakdownSheet(context),
-                      child: LedgerBadge(
-                        label: '本月已省 ¥$totalMonthSavedText',
-                        backgroundColor: mintPillBg,
-                        foregroundColor: savedGreenText,
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        fontFeatures: _tabularFigures,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-
-              // 2. Full-Width Layered Progress Bar with Time Anchor
-              SegmentedBudgetProgressBar(
-                label: '全月总预算已用比例',
-                spentRatio: spentRatio,
-                discountRatio: discountRatio,
-                spentColor: barSpentColor,
-                discountColor: mintBarColor,
-                trackColor: trackColor,
-                timeProgress: timeProgress,
-                barHeight: 10.0,
-                markerOverhang: 3.0,
-              ),
-              const SizedBox(height: 12),
-
-              // 3. Bottom Row: Remaining / Total (%) (left) | Net Spent (right)
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    flex: 64,
-                    child: Align(
+      child: _buildUnifiedHeroCard(
+        context,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            // 1. Top Row: Title + optional inline rollover text (left) | Savings pill (right)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          '余 $totalRemainingDisplay / ¥$totalMonthBudgetText ($remainingPercentLabel)',
-                          maxLines: 1,
-                          softWrap: false,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: totalMonthRemaining < 0
-                                ? cs.error
-                                : cs.onPrimaryContainer,
-                            fontFeatures: _tabularFigures,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 36,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Text(
-                          '已支净额 ¥$totalMonthNetSpentText',
-                          maxLines: 1,
-                          softWrap: false,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontSize: 12,
-                            color: mutedColor,
-                            fontFeatures: _tabularFigures,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-
-              if (showPendingHold) ...<Widget>[
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: onTapPendingHold,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: holdBg,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(
-                              Icons.hourglass_top_rounded,
-                              size: 12,
-                              color: holdFg,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: <Widget>[
+                          Text(
+                            '全月总览 · 剩 $remainingDays 天',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: cs.onSurface,
+                              fontFeatures: _tabularFigures,
                             ),
-                            const SizedBox(width: 4),
+                          ),
+                          if (showRolloverInline) ...<Widget>[
+                            const SizedBox(width: 6),
                             Text(
-                              '含冻结 ¥$monthlyPendingHoldTotalText',
+                              rolloverInlineLabel,
                               maxLines: 1,
                               softWrap: false,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: holdFg,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontSize: 12,
+                                color: mutedColor,
                                 fontFeatures: _tabularFigures,
                               ),
                             ),
                           ],
-                        ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => _showSavingsBreakdownSheet(context),
+                    child: LedgerBadge(
+                      label: '本月已省 ¥$totalMonthSavedText',
+                      backgroundColor: mintPillBg,
+                      foregroundColor: savedGreenText,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      fontFeatures: _tabularFigures,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // 2. Hero Metric Row: 余 ¥XX.XX + remaining percentage
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: <Widget>[
+                          Text(
+                            '余 $totalRemainingDisplay',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: theme.textTheme.headlineSmall?.copyWith(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                              height: 1.15,
+                              color: totalMonthRemaining < 0
+                                  ? cs.error
+                                  : cs.onSurface,
+                              fontFeatures: _tabularFigures,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            remainingPercentLabel,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: totalMonthRemaining < 0
+                                  ? cs.error
+                                  : cs.primary,
+                              fontFeatures: _tabularFigures,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 12),
+
+            // 3. Full-Width Layered Progress Bar with Time Anchor
+            SegmentedBudgetProgressBar(
+              label: '全月总预算已用比例',
+              spentRatio: spentRatio,
+              discountRatio: discountRatio,
+              spentColor: barSpentColor,
+              discountColor: mintBarColor,
+              trackColor: trackColor,
+              timeProgress: timeProgress,
+              barHeight: 11.0,
+              markerOverhang: 3.0,
+            ),
+            const SizedBox(height: 12),
+
+            // 4. Bottom Row: Total Budget (left) | Net Spent (right)
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '总额 ¥$totalMonthBudgetText',
+                        maxLines: 1,
+                        softWrap: false,
+                        style: footerStyle,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        '已支净额 ¥$totalMonthNetSpentText',
+                        maxLines: 1,
+                        softWrap: false,
+                        style: footerStyle,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            if (showPendingHold) ...<Widget>[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: onTapPendingHold,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: holdBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.hourglass_top_rounded,
+                            size: 12,
+                            color: holdFg,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '含冻结 ¥$monthlyPendingHoldTotalText',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: holdFg,
+                              fontFeatures: _tabularFigures,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
@@ -722,8 +787,6 @@ class TodayDecisionCard extends StatelessWidget {
     final mutedColor = cs.onSurfaceVariant;
     final overBaselineOrange =
         isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706);
-    final savedGreenText =
-        isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857);
     final trackColor = cs.surfaceContainerHighest;
 
     final dailyBaseline =
@@ -736,197 +799,147 @@ class TodayDecisionCard extends StatelessWidget {
       todayDailyPoolRemainingText,
     );
 
-    final baseTopStyle = theme.textTheme.bodySmall?.copyWith(
-      fontSize: 12,
-      color: mutedColor,
+    final spentHeroStyle = theme.textTheme.titleMedium?.copyWith(
+      fontSize: 17,
+      fontWeight: FontWeight.w700,
+      color: isTodayDailyOverBaseline ? overBaselineOrange : cs.onSurface,
       fontFeatures: _tabularFigures,
     );
-    final spentStyle = isTodayDailyOverBaseline
-        ? baseTopStyle?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: overBaselineOrange,
-          )
-        : baseTopStyle?.copyWith(
-            fontWeight: FontWeight.w600,
-            color: cs.onSurface,
-          );
-    final remainingStyle = todayDailyPoolRemaining < 0
-        ? baseTopStyle?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: cs.error,
-          )
-        : baseTopStyle;
-    final savedStyle = baseTopStyle?.copyWith(
-      fontWeight: FontWeight.w600,
-      color: savedGreenText,
-    );
 
-    final Widget? rightFooterBadge = warningBadgeSlot ??
+    final Widget statusCapsule = warningBadgeSlot ??
         (isTodayDailyOverBaseline
             ? LedgerBadge(
                 label: '超支 ¥$todayDailyOverBaselineText',
                 backgroundColor: cs.errorContainer,
                 foregroundColor: cs.onErrorContainer,
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 2,
+                  horizontal: 10,
+                  vertical: 4,
                 ),
                 fontFeatures: _tabularFigures,
               )
-            : null);
+            : LedgerBadge(
+                label: '余 $todayRemainingDisplay',
+                backgroundColor: cs.secondaryContainer,
+                foregroundColor: cs.onSecondaryContainer,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                fontFeatures: _tabularFigures,
+              ));
 
     return Semantics(
       container: true,
       label:
-          '今日决策，基准线 ¥$dailyAvailableAmount 每天，今日已花 ¥$todayDailyPoolSpentText，今日余 $todayRemainingDisplay',
-      child: Card(
-        margin: EdgeInsets.zero,
-        elevation: 0,
-        color: cs.surfaceContainerLow,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(
-            color: cs.outlineVariant.withValues(alpha: 0.65),
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              // 1. Top Row: 今日生活日均 ⓘ (left) | 今日已花 · 今日余 [· 今省] (right)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: () => _showMethodologyDialog(context),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              '今日生活日均',
-                              maxLines: 1,
-                              softWrap: false,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: cs.onSurface,
-                              ),
+          '今日决策，基准线 ¥$dailyAvailableAmount 每天，今日已花 ¥$todayDailyPoolSpentText，${isTodayDailyOverBaseline ? '超支 ¥$todayDailyOverBaselineText' : '余 $todayRemainingDisplay'}',
+      child: _buildUnifiedHeroCard(
+        context,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            // 1. Top Row: 今日生活日均 ⓘ (left) | 基准线 ¥XX.XX/天 (right)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => _showMethodologyDialog(context),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            '今日生活日均',
+                            maxLines: 1,
+                            softWrap: false,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: cs.onSurface,
                             ),
-                            const SizedBox(width: 4),
-                            Icon(
-                              Icons.info_outline_rounded,
-                              size: 15,
-                              color: mutedColor,
-                              semanticLabel: '口径说明',
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              '今日已花 ¥$todayDailyPoolSpentText',
-                              maxLines: 1,
-                              softWrap: false,
-                              style: spentStyle,
-                            ),
-                            Text(
-                              ' · ',
-                              maxLines: 1,
-                              softWrap: false,
-                              style: baseTopStyle,
-                            ),
-                            Text(
-                              '今日余 $todayRemainingDisplay',
-                              maxLines: 1,
-                              softWrap: false,
-                              style: remainingStyle,
-                            ),
-                            if (todayDailyPoolSaved > 0) ...<Widget>[
-                              Text(
-                                ' · ',
-                                maxLines: 1,
-                                softWrap: false,
-                                style: baseTopStyle,
-                              ),
-                              Text(
-                                '今省 ¥$todayDailyPoolSavedText',
-                                maxLines: 1,
-                                softWrap: false,
-                                style: savedStyle,
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-
-              // 2. Full-Width Daily Progress Bar
-              DailyBudgetProgressBar(
-                label: '今日日常预算已用比例',
-                spentAmount: todayDailySpent,
-                baselineAmount: dailyBaseline,
-                normalColor: cs.primary,
-                warningColor: overBaselineOrange,
-                overflowColor: cs.error,
-                trackColor: trackColor,
-                barHeight: 10.0,
-                markerOverhang: 2.5,
-              ),
-              const SizedBox(height: 12),
-
-              // 3. Bottom Row: Baseline (left) | Empty by default, minimal badge only on demand (right)
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          '基准线 ¥$dailyAvailableAmount/天',
-                          maxLines: 1,
-                          softWrap: false,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: mutedColor,
-                            fontFeatures: _tabularFigures,
                           ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 15,
+                            color: mutedColor,
+                            semanticLabel: '口径说明',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        '基准线 ¥$dailyAvailableAmount/天',
+                        maxLines: 1,
+                        softWrap: false,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: mutedColor,
+                          fontFeatures: _tabularFigures,
                         ),
                       ),
                     ),
                   ),
-                  if (rightFooterBadge != null) ...<Widget>[
-                    const SizedBox(width: 8),
-                    rightFooterBadge,
-                  ],
-                ],
-              ),
-            ],
-          ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // 2. Full-Width Daily Progress Bar
+            DailyBudgetProgressBar(
+              label: '今日日常预算已用比例',
+              spentAmount: todayDailySpent,
+              baselineAmount: dailyBaseline,
+              normalColor: cs.primary,
+              warningColor: overBaselineOrange,
+              overflowColor: cs.error,
+              trackColor: trackColor,
+              barHeight: 11.0,
+              markerOverhang: 3.0,
+            ),
+            const SizedBox(height: 12),
+
+            // 3. Bottom Row: 今日已花 (left) | Single status capsule (right)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '今日已花 ¥$todayDailyPoolSpentText',
+                        maxLines: 1,
+                        softWrap: false,
+                        style: spentHeroStyle,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                statusCapsule,
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -1040,10 +1053,10 @@ class DailyAllowanceCard extends StatelessWidget {
           onTapPendingHold: onTapPendingHold,
           timeProgress: timeProgress,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         if (middleBannerSlot != null) ...<Widget>[
           middleBannerSlot!,
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
         ],
         TodayDecisionCard(
           dailyAvailableAmount: dailyAvailableAmount,

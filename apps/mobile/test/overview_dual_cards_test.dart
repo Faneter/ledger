@@ -3,6 +3,7 @@ import 'package:geek_ledger_mobile/main.dart';
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
 import 'package:geek_ledger_mobile/src/overview/daily_allowance_card.dart';
 import 'package:geek_ledger_mobile/src/overview_tab.dart';
+import 'package:geek_ledger_mobile/src/widgets/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'test_helpers.dart';
@@ -163,7 +164,7 @@ void main() {
       engine.setMonthlyBudget(
         yearMonth: currentYm,
         poolId: 'POOL_DAILY',
-        baseAllocation: '300.00',
+        baseAllocation: '1200.00',
         rolloverFromPrev: '120.00',
       );
 
@@ -196,15 +197,48 @@ void main() {
       await tester.pumpWidget(GeekLedgerApp(engine: engine));
       await tester.pumpAndSettle();
 
-      // Consistent vertical gap (12dp) between stacked Card 1 and Card 2
+      // Consistent vertical gap (14dp) and unified surface/border between Card 1 and Card 2
       final card1Rect = tester.getRect(find.byType(MonthlyOverviewCard));
       final card2Rect = tester.getRect(find.byType(TodayDecisionCard));
-      expect(card2Rect.top - card1Rect.bottom, closeTo(12.0, 0.1));
+      expect(card2Rect.top - card1Rect.bottom, closeTo(14.0, 0.1));
 
-      // Rollover badge + savings pill + pending hold badge on Card 1
+      final card1Widget = tester.widget<Card>(
+        find.descendant(
+          of: find.byType(MonthlyOverviewCard),
+          matching: find.byType(Card),
+        ),
+      );
+      final card2Widget = tester.widget<Card>(
+        find.descendant(
+          of: find.byType(TodayDecisionCard),
+          matching: find.byType(Card),
+        ),
+      );
+      expect(card1Widget.color, card2Widget.color);
+      expect(card1Widget.shape, card2Widget.shape);
+
+      // Rollover inline secondary text (NOT a capsule) + savings pill + pending hold badge on Card 1
       expect(find.text('含滚存 +¥120'), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.text('含滚存 +¥120'),
+          matching: find.byType(LedgerBadge),
+        ),
+        findsNothing,
+      );
       expect(find.text('本月已省 ¥8.00'), findsOneWidget);
       expect(find.text('含冻结 ¥36.75'), findsOneWidget);
+
+      // Card 2 normal state renders single 余 ¥... capsule and omits redundant 今日余/今省
+      expect(find.textContaining('今日余'), findsNothing);
+      expect(find.textContaining('今省'), findsNothing);
+      final normalStatusBadge = tester.widget<LedgerBadge>(
+        find.descendant(
+          of: find.byType(TodayDecisionCard),
+          matching: find.byType(LedgerBadge),
+        ),
+      );
+      expect(normalStatusBadge.label, startsWith('余 ¥'));
 
       // Tap green savings pill -> breakdown bottom sheet
       await tester.tap(find.text('本月已省 ¥8.00'));
@@ -231,7 +265,7 @@ void main() {
       engine.setMonthlyBudget(
         yearMonth: currentYm,
         poolId: 'POOL_DAILY',
-        baseAllocation: '300.00',
+        baseAllocation: '1200.00',
         rolloverFromPrev: '-45.50',
       );
       await tester.pumpAndSettle();
@@ -241,7 +275,7 @@ void main() {
       engine.setMonthlyBudget(
         yearMonth: currentYm,
         poolId: 'POOL_DAILY',
-        baseAllocation: '300.00',
+        baseAllocation: '1200.00',
         rolloverFromPrev: '0.00',
       );
       await tester.pumpAndSettle();
@@ -265,7 +299,7 @@ void main() {
     });
 
     testWidgets(
-        '360dp narrow viewport at 1.3x font scale renders all badges with zero overflow and FAB clearance >= 96',
+        '360dp narrow viewport at 1.2x font scale renders single-line labels with zero wrapping or clipping',
         (WidgetTester tester) async {
       await setPhoneViewport(tester);
       final engine = FlutterLedgerEngine();
@@ -276,6 +310,13 @@ void main() {
         id: 'POOL_DAILY',
         name: '高频饮食与洗护池',
         poolType: 'DAILY',
+        rolloverStrategy: 'ACCUMULATE',
+        isMonthlyBudget: true,
+      );
+      engine.upsertBudgetPool(
+        id: 'POOL_FLEX',
+        name: '月度弹性发展池',
+        poolType: 'FLEX',
         rolloverStrategy: 'ACCUMULATE',
         isMonthlyBudget: true,
       );
@@ -297,7 +338,89 @@ void main() {
         currency: 'USD',
         holdAmountCny: '90.62',
         fxCashbackRate: '0.00',
-        budgetPoolId: 'POOL_DAILY',
+        budgetPoolId: 'POOL_FLEX',
+        merchantOrNote: 'Server',
+        txDate: today,
+      );
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(360, 780),
+            textScaler: TextScaler.linear(1.2),
+          ),
+          child: GeekLedgerApp(engine: engine),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final card1Rect = tester.getRect(find.byType(MonthlyOverviewCard));
+      final card2Rect = tester.getRect(find.byType(TodayDecisionCard));
+
+      void expectSingleLineWithin(Finder finder, Rect bounds) {
+        expect(finder, findsOneWidget);
+        final rect = tester.getRect(finder);
+        expect(rect.left, greaterThanOrEqualTo(bounds.left - 0.1));
+        expect(rect.right, lessThanOrEqualTo(bounds.right + 0.1));
+        final textWidget = tester.widget<Text>(finder);
+        final fontSize = textWidget.style?.fontSize ?? 14.0;
+        expect(rect.height, lessThanOrEqualTo(fontSize * 1.2 * 1.8));
+      }
+
+      expectSingleLineWithin(find.textContaining('全月总览 · 剩 '), card1Rect);
+      expectSingleLineWithin(find.text('含滚存 +¥250.50'), card1Rect);
+      expectSingleLineWithin(find.text('本月已省 ¥80.00'), card1Rect);
+      expectSingleLineWithin(find.text('总额 ¥1150.50'), card1Rect);
+      expectSingleLineWithin(find.textContaining('已支净额 ¥'), card1Rect);
+
+      expectSingleLineWithin(find.text('今日生活日均'), card2Rect);
+      expectSingleLineWithin(find.textContaining('基准线 ¥'), card2Rect);
+      expectSingleLineWithin(find.text('今日已花 ¥1200.00'), card2Rect);
+      expectSingleLineWithin(find.textContaining('超支 ¥'), card2Rect);
+    });
+
+    testWidgets(
+        '360dp narrow viewport at 1.3x font scale renders all badges with zero overflow and FAB clearance >= 96',
+        (WidgetTester tester) async {
+      await setPhoneViewport(tester);
+      final engine = FlutterLedgerEngine();
+      final today = getLocalTodayDateStr();
+      final currentYm = today.substring(0, 7);
+
+      engine.upsertBudgetPool(
+        id: 'POOL_DAILY',
+        name: '高频饮食与洗护池',
+        poolType: 'DAILY',
+        rolloverStrategy: 'ACCUMULATE',
+        isMonthlyBudget: true,
+      );
+      engine.upsertBudgetPool(
+        id: 'POOL_FLEX',
+        name: '月度弹性发展池',
+        poolType: 'FLEX',
+        rolloverStrategy: 'ACCUMULATE',
+        isMonthlyBudget: true,
+      );
+      engine.setMonthlyBudget(
+        yearMonth: currentYm,
+        poolId: 'POOL_DAILY',
+        baseAllocation: '900.00',
+        rolloverFromPrev: '250.50',
+      );
+      engine.recordFromDsl(
+        '大餐聚会 1280 - 80',
+        txDate: today,
+        itemTargetOverrides: <int, Map<String, String?>>{
+          0: <String, String?>{'budget_pool_id': 'POOL_DAILY'},
+        },
+      );
+      engine.recordManualTransaction(
+        amount: '12.34',
+        currency: 'USD',
+        holdAmountCny: '90.62',
+        fxCashbackRate: '0.00',
+        budgetPoolId: 'POOL_FLEX',
         merchantOrNote: 'Server',
         txDate: today,
       );
@@ -319,7 +442,6 @@ void main() {
       expect(find.text('含滚存 +¥250.50'), findsOneWidget);
       expect(find.text('本月已省 ¥80.00'), findsOneWidget);
       expect(find.text('含冻结 ¥90.62'), findsOneWidget);
-      expect(find.textContaining('今省 ¥80.00'), findsOneWidget);
       expect(find.textContaining('超支 ¥'), findsOneWidget);
 
       final listView = tester.widget<ListView>(
