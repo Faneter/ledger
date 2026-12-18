@@ -306,6 +306,22 @@ impl EvaluatedFormula {
     }
 }
 
+fn eval_math_dec(expr: &str) -> Result<Dec, String> {
+    let trimmed = expr.trim();
+    if trimmed.is_empty() {
+        return Err(String::from("Empty arithmetic expression"));
+    }
+    let tokens = tokenize_math_expr(trimmed)?;
+    if tokens.is_empty() {
+        return Err(String::from("Empty arithmetic expression"));
+    }
+    MathParser {
+        tokens: &tokens,
+        pos: 0,
+    }
+    .parse()
+}
+
 pub fn evaluate_math_formula(expr: &str) -> Result<EvaluatedFormula, String> {
     let trimmed = expr.trim();
     if trimmed.is_empty() {
@@ -438,17 +454,106 @@ fn replace_first_range(s: &str, start: usize, end: usize, rep: &str) -> String {
     out
 }
 
-fn extract_eq_override(s: &str) -> Option<(usize, usize, String)> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NetOverrideOp {
+    Assign, // =
+    Add,    // +=
+    Sub,    // -=
+    Mul,    // *=
+    Div,    // /=
+}
+
+#[derive(Clone, Copy, Debug)]
+struct NetOverrideSpec {
+    op: NetOverrideOp,
+    rhs: Dec,
+}
+
+fn is_math_primary_start(b: u8) -> bool {
+    b.is_ascii_digit() || matches!(b, b'.' | b'(' | b'+' | b'-')
+}
+
+fn scan_math_expr_prefix(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || !is_math_primary_start(bytes[0]) {
+        return None;
+    }
+
+    let mut pos = 0usize;
+    let mut last_end = 0usize;
+    let mut expect_operand = true;
+
+    while pos < bytes.len() {
+        let mut ws = pos;
+        while ws < bytes.len() && bytes[ws].is_ascii_whitespace() {
+            ws += 1;
+        }
+        if ws >= bytes.len() {
+            break;
+        }
+
+        let b = bytes[ws];
+        if expect_operand {
+            if matches!(b, b'(' | b'+' | b'-') {
+                pos = ws + 1;
+                last_end = pos;
+            } else if is_ascii_num_char(b) {
+                let mut end = ws;
+                while end < bytes.len() && is_ascii_num_char(bytes[end]) {
+                    end += 1;
+                }
+                pos = end;
+                last_end = pos;
+                expect_operand = false;
+            } else {
+                break;
+            }
+        } else if b == b')' {
+            pos = ws + 1;
+            last_end = pos;
+        } else if is_formula_op(b) {
+            let mut after = ws + 1;
+            while after < bytes.len() && bytes[after].is_ascii_whitespace() {
+                after += 1;
+            }
+            if after >= bytes.len() || is_math_primary_start(bytes[after]) {
+                pos = ws + 1;
+                last_end = pos;
+                expect_operand = true;
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+
+    if last_end > 0 { Some(last_end) } else { None }
+}
+
+fn extract_eq_override(s: &str) -> Option<(usize, usize, NetOverrideOp, String)> {
     let bytes = s.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'=' {
+            let (op_start, op) = if i > 0 {
+                match bytes[i - 1] {
+                    b'+' => (i - 1, NetOverrideOp::Add),
+                    b'-' => (i - 1, NetOverrideOp::Sub),
+                    b'*' => (i - 1, NetOverrideOp::Mul),
+                    b'/' => (i - 1, NetOverrideOp::Div),
+                    _ => (i, NetOverrideOp::Assign),
+                }
+            } else {
+                (i, NetOverrideOp::Assign)
+            };
+
             let mut j = i + 1;
             while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                 j += 1;
             }
-            if let Some(num) = take_num_prefix(&s[j..]) {
-                return Some((i, j + num.len(), num.to_string()));
+            if let Some(len) = scan_math_expr_prefix(&s[j..]) {
+                return Some((op_start, j + len, op, s[j..j + len].to_string()));
             }
         }
         i += 1;
@@ -935,10 +1040,11 @@ pub fn parse_quick_input_dsl(
 
     let mut working = trimmed_text.to_string();
 
-    // A. `= 50` net override
-    let mut merged_net_override: Option<String> = None;
-    if let Some((start, end, num_str)) = extract_eq_override(&working) {
-        merged_net_override = Some(format_cny(Dec::parse(&num_str)?));
+    // A. `= expr`, `+= expr`, `-= expr`, `*= expr`, `/= expr` net override
+    let mut merged_net_override: Option<NetOverrideSpec> = None;
+    if let Some((start, end, op, expr_str)) = extract_eq_override(&working) {
+        let rhs = eval_math_dec(&expr_str)?;
+        merged_net_override = Some(NetOverrideSpec { op, rhs });
         working = replace_first_range(&working, start, end, " ");
     }
 
@@ -1242,14 +1348,24 @@ pub fn parse_quick_input_dsl(
         }
     }
 
-    // Scenario 2: Split discount (`= 50`)
-    if let Some(merged_net_str) = merged_net_override {
+    // Scenario 2: Split discount / total net override (`=`, `+=`, `-=`, `*=`, `/=`)
+    if let Some(override_spec) = merged_net_override {
         let mut total_gross_acc = Dec::ZERO;
+        let mut total_item_net_acc = Dec::ZERO;
         for it in &parsed_items {
             total_gross_acc = total_gross_acc.add(Dec::parse(&it.gross)?);
+            total_item_net_acc = total_item_net_acc.add(Dec::parse(&it.net)?);
         }
         let total_gross_dec = round_cny(total_gross_acc);
-        let total_net_dec = round_cny(Dec::parse(&merged_net_str)?);
+        let total_item_net_dec = round_cny(total_item_net_acc);
+        let computed_net_dec = match override_spec.op {
+            NetOverrideOp::Assign => override_spec.rhs,
+            NetOverrideOp::Add => total_item_net_dec.add(override_spec.rhs),
+            NetOverrideOp::Sub => total_item_net_dec.sub(override_spec.rhs),
+            NetOverrideOp::Mul => total_item_net_dec.mul(override_spec.rhs),
+            NetOverrideOp::Div => total_item_net_dec.checked_div(override_spec.rhs)?,
+        };
+        let total_net_dec = round_cny(computed_net_dec);
         let total_discount_dec = round_cny(total_gross_dec.sub(total_net_dec));
 
         let split_inputs: Vec<SplitItemInput> = parsed_items

@@ -446,4 +446,128 @@ describe('Stage 3: Quick-Parse Input DSL Compiler (极速公式与自然语言�
       expect(res.items[0].item_net).toBe(res.total_gross);
     });
   });
+
+  // ==========================================================================
+  // 5. 总金额覆盖算式与复合赋值运算符 (= expr, +=, -=, *=, /=)
+  // ==========================================================================
+  describe('Total Net Override Expressions & Compound Operators (= expr, +=, -=, *=, /=)', () => {
+    it('should evaluate arithmetic expressions after = including parentheses and operator precedence', () => {
+      const res1 = parseQuickInputDsl('牛奶 28 #饮食 + 晾衣架 12 #日用 = 50 - 15');
+      expect(res1.total_gross).toBe('40.00');
+      expect(res1.total_net).toBe('35.00');
+      expect(res1.payment_discount).toBe('5.00');
+      expect(res1.allocation_mode).toBe('PROPORTIONAL');
+      expect(res1.items[0].item_net).toBe('24.50');
+      expect(res1.items[1].item_net).toBe('10.50');
+
+      const res2 = parseQuickInputDsl('牛奶 28 + 晾衣架 12 = (28 + 12) * 0.8');
+      expect(res2.total_gross).toBe('40.00');
+      expect(res2.total_net).toBe('32.00');
+      expect(res2.payment_discount).toBe('8.00');
+
+      const res3 = parseQuickInputDsl(
+        '牛奶 28 + 晾衣架 12 = 40 - 2.5*2 #饮食 @招行信用卡'
+      );
+      expect(res3.total_net).toBe('35.00');
+      expect(res3.payment_discount).toBe('5.00');
+      expect(res3.items[0].category_id).toBe('CAT_FOOD');
+      expect(res3.items[1].category_id).toBe('CAT_FOOD');
+
+      const res4 = parseQuickInputDsl(
+        '*MSPM0开发板 98 #电子 + 凑单零食 3 #饮食 = 101 - 5*2'
+      );
+      expect(res4.allocation_mode).toBe('PRIMARY_ITEM');
+      expect(res4.total_net).toBe('91.00');
+      expect(res4.items[0].item_net).toBe('88.00');
+      expect(res4.items[0].allocated_discount).toBe('10.00');
+      expect(res4.items[1].item_net).toBe('3.00');
+      expect(res4.items[1].allocated_discount).toBe('0.00');
+    });
+
+    it('should support -= compound subtraction with numbers, expressions, tags, and compact spacing', () => {
+      const res1 = parseQuickInputDsl('牛奶 28 #饮食 + 晾衣架 12 #日用 -= 5');
+      expect(res1.total_gross).toBe('40.00');
+      expect(res1.total_net).toBe('35.00');
+      expect(res1.payment_discount).toBe('5.00');
+
+      const res2 = parseQuickInputDsl('牛奶 28 + 晾衣架 12 -= 2 + 3 #饮食');
+      expect(res2.total_net).toBe('35.00');
+      expect(res2.payment_discount).toBe('5.00');
+      expect(res2.items[0].category_id).toBe('CAT_FOOD');
+      expect(res2.items[1].category_id).toBe('CAT_FOOD');
+
+      const res3 = parseQuickInputDsl(
+        '*MSPM0开发板 98 #电子 + 凑单零食 3 #饮食 -= 10'
+      );
+      expect(res3.allocation_mode).toBe('PRIMARY_ITEM');
+      expect(res3.total_net).toBe('91.00');
+      expect(res3.items[0].item_net).toBe('88.00');
+      expect(res3.items[1].item_net).toBe('3.00');
+
+      const res4 = parseQuickInputDsl('牛奶 28-=5#饮食');
+      expect(res4.total_gross).toBe('28.00');
+      expect(res4.total_net).toBe('23.00');
+      expect(res4.payment_discount).toBe('5.00');
+      expect(res4.items[0].category_id).toBe('CAT_FOOD');
+    });
+
+    it('should support *= compound multiplication preserving full decimal precision before final rounding', () => {
+      const res1 = parseQuickInputDsl('牛奶 28 + 晾衣架 12 *= 0.8');
+      expect(res1.total_gross).toBe('40.00');
+      expect(res1.total_net).toBe('32.00');
+      expect(res1.payment_discount).toBe('8.00');
+
+      const res2 = parseQuickInputDsl('商品 300 *= 2 / 3');
+      expect(res2.total_gross).toBe('300.00');
+      expect(res2.total_net).toBe('200.00');
+      expect(res2.payment_discount).toBe('100.00');
+
+      const res3 = parseQuickInputDsl('商品 100 *= 0.875');
+      expect(res3.total_gross).toBe('100.00');
+      expect(res3.total_net).toBe('87.50');
+      expect(res3.payment_discount).toBe('12.50');
+    });
+
+    it('should support += compound addition and preserve conservation law on surcharge', () => {
+      const res1 = parseQuickInputDsl('汉堡 20 #饮食 + 可乐 5 #饮食 += 3');
+      expect(res1.total_gross).toBe('25.00');
+      expect(res1.total_net).toBe('28.00');
+      expect(res1.payment_discount).toBe('-3.00');
+      const netSum = res1.items
+        .reduce((acc, it) => acc + parseFloat(it.item_net), 0)
+        .toFixed(2);
+      expect(netSum).toBe('28.00');
+
+      const res2 = parseQuickInputDsl('汉堡 20 += 2 + 1.5');
+      expect(res2.total_gross).toBe('20.00');
+      expect(res2.total_net).toBe('23.50');
+      expect(res2.payment_discount).toBe('-3.50');
+    });
+
+    it('should support /= compound division', () => {
+      const res = parseQuickInputDsl('火锅 120 + 饮料 30 /= 2');
+      expect(res.total_gross).toBe('150.00');
+      expect(res.total_net).toBe('75.00');
+      expect(res.payment_discount).toBe('75.00');
+    });
+
+    it('should combine item-level instant reductions with compound net overrides', () => {
+      const res1 = parseQuickInputDsl('面 20-3 + 可乐 5 -= 2');
+      expect(res1.total_gross).toBe('25.00');
+      expect(res1.total_net).toBe('20.00');
+      expect(res1.payment_discount).toBe('5.00');
+
+      const res2 = parseQuickInputDsl('汉堡 20-3 *= 0.8');
+      expect(res2.total_gross).toBe('20.00');
+      expect(res2.total_net).toBe('13.60');
+      expect(res2.payment_discount).toBe('6.40');
+    });
+
+    it('should throw on invalid override expressions or division by zero', () => {
+      expect(() => parseQuickInputDsl('牛奶 28 = 10 / 0')).toThrow();
+      expect(() => parseQuickInputDsl('牛奶 28 /= 0')).toThrow();
+      expect(() => parseQuickInputDsl('牛奶 28 = 50 -')).toThrow();
+      expect(() => parseQuickInputDsl('牛奶 28 = (50 - 5')).toThrow();
+    });
+  });
 });

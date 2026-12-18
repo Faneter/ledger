@@ -87,6 +87,9 @@ class DslAccessoryBar extends StatelessWidget {
                 _accessoryButton(cs, ' - ', () => onInsertToken('-')),
                 _accessoryButton(cs, ' * ', () => onInsertToken(' *')),
                 _accessoryButton(cs, ' = ', () => onInsertToken(' = ')),
+                _accessoryButton(cs, ' -= ', () => onInsertToken(' -= ')),
+                _accessoryButton(cs, ' *= ', () => onInsertToken(' *= ')),
+                _accessoryButton(cs, ' += ', () => onInsertToken(' += ')),
                 _accessoryButton(
                   cs,
                   ' #标签 ',

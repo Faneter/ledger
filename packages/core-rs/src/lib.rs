@@ -173,7 +173,7 @@ mod wasm_rt {
     }
 }
 
-#[cfg(all(ledger_no_std, not(target_arch = "wasm32")))]
+#[cfg(all(ledger_no_std, not(target_arch = "wasm32"), not(target_os = "windows")))]
 mod libc_rt {
     use core::alloc::{GlobalAlloc, Layout};
     use core::ffi::c_void;
@@ -210,6 +210,55 @@ mod libc_rt {
 
     #[global_allocator]
     static ALLOCATOR: LibcAlloc = LibcAlloc;
+
+    #[panic_handler]
+    fn panic(_info: &PanicInfo) -> ! {
+        unsafe { abort() }
+    }
+}
+
+#[cfg(all(ledger_no_std, target_os = "windows"))]
+mod win_rt {
+    use core::alloc::{GlobalAlloc, Layout};
+    use core::ffi::c_void;
+    use core::panic::PanicInfo;
+
+    unsafe extern "C" {
+        fn _aligned_malloc(size: usize, alignment: usize) -> *mut c_void;
+        fn _aligned_free(ptr: *mut c_void);
+        fn abort() -> !;
+    }
+
+    #[unsafe(no_mangle)]
+    pub static _fltused: i32 = 0;
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn _DllMainCRTStartup(
+        _hinst: *mut c_void,
+        _reason: u32,
+        _reserved: *mut c_void,
+    ) -> i32 {
+        1
+    }
+
+    pub struct WinUcrtAlloc;
+
+    unsafe impl GlobalAlloc for WinUcrtAlloc {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let align = layout.align().max(core::mem::size_of::<usize>());
+            let size = layout.size().max(1);
+            unsafe { _aligned_malloc(size, align) as *mut u8 }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
+            if !ptr.is_null() {
+                unsafe { _aligned_free(ptr as *mut c_void) };
+            }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: WinUcrtAlloc = WinUcrtAlloc;
 
     #[panic_handler]
     fn panic(_info: &PanicInfo) -> ! {

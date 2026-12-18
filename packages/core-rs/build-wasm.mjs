@@ -171,27 +171,132 @@ function findNdkClangExecutable() {
   return null;
 }
 
-function buildNativeDll() {
-  run('cargo', [
-    'build',
-    '--release',
-    '--manifest-path',
-    path.join(CORE_RS_DIR, 'Cargo.toml'),
+function buildWindowsNoStdDll() {
+  const clangExe = findNdkClangExecutable();
+  if (!clangExe) {
+    throw new Error('Cannot build Windows no_std DLL fallback: Android NDK llvm-dlltool.exe not found.');
+  }
+  const dlltoolExe = path.join(path.dirname(clangExe), 'llvm-dlltool.exe');
+  if (!fs.existsSync(dlltoolExe)) {
+    throw new Error(`llvm-dlltool.exe not found at ${dlltoolExe}`);
+  }
+
+  const targetTriple = 'x86_64-pc-windows-msvc';
+  const sysrootDir = path.join(CORE_RS_DIR, 'target', `${targetTriple}-sysroot`);
+  const { coreRlib, cbRlib, allocRlib } = ensureNoStdSysroot(sysrootDir, targetTriple);
+
+  const ucrtbaseDef = path.join(sysrootDir, 'ucrtbase.def');
+  const ucrtbaseLib = path.join(sysrootDir, 'ucrtbase.lib');
+  fs.writeFileSync(
+    ucrtbaseDef,
+    [
+      'LIBRARY ucrtbase.dll',
+      'EXPORTS',
+      '  _aligned_malloc',
+      '  _aligned_free',
+      '  abort',
+      '  memcpy',
+      '  memmove',
+      '  memset',
+      '  memcmp',
+      '  strlen',
+      '',
+    ].join('\n'),
+    'utf8'
+  );
+  run(dlltoolExe, ['-m', 'i386:x86-64', '-d', ucrtbaseDef, '-l', ucrtbaseLib]);
+
+  const ntdllDef = path.join(sysrootDir, 'ntdll.def');
+  const ntdllLib = path.join(sysrootDir, 'ntdll.lib');
+  fs.writeFileSync(
+    ntdllDef,
+    ['LIBRARY ntdll.dll', 'EXPORTS', '  __chkstk', ''].join('\n'),
+    'utf8'
+  );
+  run(dlltoolExe, ['-m', 'i386:x86-64', '-d', ntdllDef, '-l', ntdllLib]);
+
+  const rustSysroot = capture('rustc', ['--print', 'sysroot']);
+  const rustLldSrc = path.join(
+    rustSysroot,
+    'lib',
+    'rustlib',
+    'x86_64-pc-windows-msvc',
+    'bin',
+    'rust-lld.exe'
+  );
+  if (!fs.existsSync(rustLldSrc)) {
+    throw new Error(`rust-lld.exe not found at ${rustLldSrc}`);
+  }
+  const lldLinkExe = path.join(sysrootDir, 'lld-link.exe');
+  if (!fs.existsSync(lldLinkExe)) {
+    fs.copyFileSync(rustLldSrc, lldLinkExe);
+  }
+
+  const mobileNativeDir = path.join(ROOT, 'apps/mobile/native/win64');
+  fs.mkdirSync(mobileNativeDir, { recursive: true });
+  const stagedDll = path.join(sysrootDir, 'ledger_core_rs.dll');
+  const outDll = path.join(mobileNativeDir, 'ledger_core_rs.dll');
+
+  run('rustc', [
+    '--target', targetTriple,
+    '--crate-type', 'cdylib',
+    '--crate-name', 'ledger_core_rs',
+    '--edition=2024',
+    '--cfg', 'ledger_no_std',
+    '--check-cfg', 'cfg(ledger_no_std)',
+    '--check-cfg', 'cfg(test)',
+    '-C', 'opt-level=s',
+    '-C', 'panic=abort',
+    '-C', 'lto=thin',
+    '-C', `linker=${lldLinkExe}`,
+    '-C', 'linker-flavor=lld-link',
+    '-C', 'link-arg=/NODEFAULTLIB',
+    '-C', 'link-arg=/ENTRY:_DllMainCRTStartup',
+    '-C', `link-arg=${ucrtbaseLib}`,
+    '-C', `link-arg=${ntdllLib}`,
+    '-L', sysrootDir,
+    '--extern', `core=${coreRlib}`,
+    '--extern', `compiler_builtins=${cbRlib}`,
+    '--extern', `alloc=${allocRlib}`,
+    '-o', stagedDll,
+    path.join(CORE_RS_DIR, 'src/lib.rs'),
   ]);
 
-  const ext =
-    process.platform === 'win32'
-      ? { src: 'ledger_core_rs.dll', dir: 'win64', dst: 'ledger_core_rs.dll' }
-      : process.platform === 'darwin'
-        ? { src: 'libledger_core_rs.dylib', dir: 'macos', dst: 'libledger_core_rs.dylib' }
-        : { src: 'libledger_core_rs.so', dir: 'linux', dst: 'libledger_core_rs.so' };
+  fs.copyFileSync(stagedDll, outDll);
+  const size = fs.statSync(outDll).size;
+  console.log(`Built Windows no_std DLL (${size} bytes) at ${outDll}`);
+}
 
-  const libSrc = path.join(CORE_RS_DIR, 'target', 'release', ext.src);
-  if (fs.existsSync(libSrc)) {
-    const mobileNativeDir = path.join(ROOT, 'apps/mobile/native', ext.dir);
-    fs.mkdirSync(mobileNativeDir, { recursive: true });
-    fs.copyFileSync(libSrc, path.join(mobileNativeDir, ext.dst));
-    console.log(`Copied native library to ${path.join(mobileNativeDir, ext.dst)}`);
+function buildNativeDll() {
+  try {
+    run('cargo', [
+      'build',
+      '--release',
+      '--manifest-path',
+      path.join(CORE_RS_DIR, 'Cargo.toml'),
+    ]);
+
+    const ext =
+      process.platform === 'win32'
+        ? { src: 'ledger_core_rs.dll', dir: 'win64', dst: 'ledger_core_rs.dll' }
+        : process.platform === 'darwin'
+          ? { src: 'libledger_core_rs.dylib', dir: 'macos', dst: 'libledger_core_rs.dylib' }
+          : { src: 'libledger_core_rs.so', dir: 'linux', dst: 'libledger_core_rs.so' };
+
+    const libSrc = path.join(CORE_RS_DIR, 'target', 'release', ext.src);
+    if (fs.existsSync(libSrc)) {
+      const mobileNativeDir = path.join(ROOT, 'apps/mobile/native', ext.dir);
+      fs.mkdirSync(mobileNativeDir, { recursive: true });
+      fs.copyFileSync(libSrc, path.join(mobileNativeDir, ext.dst));
+      console.log(`Copied native library to ${path.join(mobileNativeDir, ext.dst)}`);
+    }
+  } catch (err) {
+    if (process.platform === 'win32') {
+      console.warn('cargo build failed on Windows; falling back to no_std + msvc-lld build...');
+      buildWindowsNoStdDll();
+    } else {
+      throw err;
+    }
   }
 }
 
