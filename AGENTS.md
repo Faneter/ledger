@@ -18,5 +18,8 @@
 - **禁止直接全量读取 UI XML**：禁止 `adb shell cat /sdcard/uidump*.xml` 将整份 15KB+ 的 XML 树拉入上下文；应在命令侧先过滤并仅提取目标节点的 `content-desc`、`text` 与 `bounds` 摘要，验证完毕立即删除设备端临时 `/sdcard/uidump*.xml`。
 - **保护用户真实数据**：实机部署必须使用 `adb install -r` 覆盖安装，严禁执行 `adb uninstall` 或 `pm clear` 清空已有账本数据。
 
-## 5. 长会话上下文管理
+## 5. Git 提交规范（Git Commit Discipline）
+- **每次改动后必须提交 Git**：每完成一项需求、功能迭代、重构或 Bug 修复并通过对应测试验证后，必须主动检查 `git status` / `git diff --stat`，将本次有效改动按 Conventional Commits 风格提交到 Git（避免遗留未提交的工作区变更，且不要混入无关临时产物）。
+
+## 6. 长会话上下文管理
 - 单个阶段性需求（重构、修 Bug、实机验收）完成并提交 Git 后，提醒用户可按需使用 `/compact` 压缩历史或新开会话承接后续独立任务，避免跨阶段历史持续挤占上下文窗口。
