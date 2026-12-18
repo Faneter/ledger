@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geek_ledger_mobile/main.dart';
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
+import 'package:geek_ledger_mobile/src/overview/daily_allowance_card.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'test_helpers.dart';
@@ -29,11 +30,14 @@ void main() {
     expect(find.text(currentYm), findsOneWidget);
     expect(find.text('未同步'), findsOneWidget);
 
-    // OverviewTab omits inline quick-record card (FAB is sufficient) & shows empty budget state
+    // OverviewTab omits inline quick-record card (FAB is sufficient) & shows stacked dual cards
     expect(find.textContaining('极速记账 DSL'), findsNothing);
     expect(find.text('拆单/键盘'), findsNothing);
+    expect(find.byType(MonthlyOverviewCard), findsOneWidget);
+    expect(find.byType(TodayDecisionCard), findsOneWidget);
+    expect(find.textContaining('全月总览'), findsOneWidget);
     expect(find.text('今日生活日均'), findsOneWidget);
-    expect(find.text('全月总剩余'), findsOneWidget);
+    expect(find.text('基准线 ¥0.00/天'), findsOneWidget);
     expect(find.textContaining('POOL_DAILY'), findsNothing);
 
     // 3-Tab NavigationBar + FAB
@@ -125,8 +129,8 @@ void main() {
     expect(h['total_net'], '50.00');
     expect(h.containsKey('applied_voucher_id'), isFalse);
     expect(find.text('本月已省 ¥5.00'), findsOneWidget);
-    expect(find.text('已省 ¥5.00'), findsNothing);
-    expect(find.text('今日已花 ¥50.00'), findsOneWidget);
+    expect(find.text('已支净额 ¥50.00'), findsOneWidget);
+    expect(find.text('今日已花 ¥28.00'), findsOneWidget);
   });
 
   testWidgets(

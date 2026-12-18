@@ -402,12 +402,18 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     var totalBudget = BigInt.zero;
     var totalSpent = BigInt.zero;
     var totalSaved = BigInt.zero;
+    var totalRemaining = BigInt.zero;
+    var totalRollover = BigInt.zero;
     for (final p in pools) {
       totalBudget +=
           _FixedMath.toCents(_bridge, p['total_available_budget'] as Object);
       totalSpent += _FixedMath.toCents(_bridge, p['spent_net'] as Object);
       totalSaved +=
           _FixedMath.toCents(_bridge, p['total_saved_discount'] as Object);
+      totalRemaining +=
+          _FixedMath.toCents(_bridge, p['remaining_budget'] as Object);
+      totalRollover +=
+          _FixedMath.toCents(_bridge, p['rollover_from_prev'] as Object);
     }
 
     return <String, dynamic>{
@@ -416,6 +422,10 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
       'totalMonthlyBudget': _FixedMath.fromCents(totalBudget),
       'totalMonthlySpent': _FixedMath.fromCents(totalSpent),
       'totalMonthlySaved': _FixedMath.fromCents(totalSaved),
+      'totalMonthlyRemaining': _FixedMath.fromCents(totalRemaining),
+      'totalMonthlyRollover': _FixedMath.fromCents(totalRollover),
+      'remainingDays': remainingDays,
+      'daysInMonth': daysInMonth,
     };
   }
 
@@ -499,28 +509,118 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     final dailyPoolId = dailyRow?['pool_id'] as String?;
 
     final daysInMonth = _daysInMonth(yearMonth);
-    final currentDay = isCurrentMonth
+    final targetYm =
+        targetDate.length >= 7 ? targetDate.substring(0, 7) : targetDate;
+    final currentDay = isCurrentMonth && targetDate.length >= 10
         ? (int.tryParse(targetDate.substring(8, 10)) ?? 1)
         : 1;
     final remainingDays = math.max(1, daysInMonth - currentDay + 1);
+    final cmpMonth = yearMonth.compareTo(targetYm);
+    final elapsedDays = cmpMonth < 0
+        ? daysInMonth
+        : (cmpMonth > 0 ? 0 : currentDay.clamp(1, daysInMonth));
+
+    var totalBudgetCents = BigInt.zero;
+    var totalSpentCents = BigInt.zero;
+    var totalRemainingCents = BigInt.zero;
+    var totalSavedCents = BigInt.zero;
+    var totalRolloverCents = BigInt.zero;
+    for (final s in statuses) {
+      totalBudgetCents +=
+          _FixedMath.toCents(_bridge, s['total_available_budget'] as Object);
+      totalSpentCents += _FixedMath.toCents(_bridge, s['spent_net'] as Object);
+      totalRemainingCents +=
+          _FixedMath.toCents(_bridge, s['remaining_budget'] as Object);
+      totalSavedCents +=
+          _FixedMath.toCents(_bridge, s['total_saved_discount'] as Object);
+      totalRolloverCents +=
+          _FixedMath.toCents(_bridge, s['rollover_from_prev'] as Object);
+    }
+    final monthlyRemainingPercent = totalBudgetCents > BigInt.zero
+        ? (totalRemainingCents.toDouble() / totalBudgetCents.toDouble()) * 100.0
+        : 0.0;
+
+    final allPoolIds = <String>{
+      for (final p in budgetPools) p['id'] as String,
+    };
+    final monthlyPoolIds = <String>{
+      for (final p in budgetPools)
+        if (p['is_monthly_budget'] != false) p['id'] as String,
+    };
 
     var todayRegularSpentCents = BigInt.zero;
+    var todayRegularSavedCents = BigInt.zero;
     var todayDailyPoolSpentCents = BigInt.zero;
-    if (isCurrentMonth) {
-      for (final tx in transactions) {
-        final h = tx['header'] as Map<String, dynamic>;
-        if (h['is_deleted'] == true || h['tx_type'] != 'EXPENSE') continue;
-        final txDate = (h['tx_date'] as String?) ?? '';
-        if (txDate != targetDate) continue;
+    var todayDailyPoolSavedCents = BigInt.zero;
+    var monthlyPendingHoldCents = BigInt.zero;
+    var monthlyPendingHoldCount = 0;
+    var monthlyVoucherSavedCents = BigInt.zero;
+    var monthlyOrderDiscountSavedCents = BigInt.zero;
 
-        final items = tx['items'] as List<dynamic>;
-        for (final rawItem in items) {
-          final it = rawItem as Map<String, dynamic>;
-          if (it['project_tag_id'] != null) continue;
+    for (final tx in transactions) {
+      final h = tx['header'] as Map<String, dynamic>;
+      if (h['is_deleted'] == true || h['tx_type'] != 'EXPENSE') continue;
+      final txDate = (h['tx_date'] as String?) ?? '';
+      if (!txDate.startsWith(yearMonth)) continue;
+
+      if (h['settlement_status'] == 'PENDING_HOLD') {
+        final holdCents = _FixedMath.toCents(
+          _bridge,
+          (h['hold_amount_cny'] as Object?) ?? '0.00',
+        );
+        if (holdCents > BigInt.zero) {
+          monthlyPendingHoldCents += holdCents;
+          monthlyPendingHoldCount += 1;
+        }
+      }
+
+      final hPlatCents = _FixedMath.toCents(
+        _bridge,
+        (h['platform_discount'] as Object?) ?? '0.00',
+      );
+      final hPayCents = _FixedMath.toCents(
+        _bridge,
+        (h['payment_discount'] as Object?) ?? '0.00',
+      );
+      final isTodayTx = isCurrentMonth && txDate == targetDate;
+
+      final items = tx['items'] as List<dynamic>;
+      for (final rawItem in items) {
+        final it = rawItem as Map<String, dynamic>;
+        final poolId = it['budget_pool_id'] as String?;
+        final hasProjectTag = it['project_tag_id'] != null;
+        final itemDiscCents = _FixedMath.toCents(
+          _bridge,
+          (it['allocated_discount'] as Object?) ?? '0.00',
+        );
+
+        if (poolId != null &&
+            allPoolIds.contains(poolId) &&
+            !(hasProjectTag && monthlyPoolIds.contains(poolId)) &&
+            itemDiscCents > BigInt.zero) {
+          if (hPlatCents > BigInt.zero && hPayCents <= BigInt.zero) {
+            monthlyVoucherSavedCents += itemDiscCents;
+          } else if (hPayCents > BigInt.zero && hPlatCents <= BigInt.zero) {
+            monthlyOrderDiscountSavedCents += itemDiscCents;
+          } else if (hPlatCents > BigInt.zero && hPayCents > BigInt.zero) {
+            final platShare = _FixedMath.divRoundHalfUp(
+              itemDiscCents * hPlatCents,
+              hPlatCents + hPayCents,
+            );
+            monthlyVoucherSavedCents += platShare;
+            monthlyOrderDiscountSavedCents += (itemDiscCents - platShare);
+          } else {
+            monthlyOrderDiscountSavedCents += itemDiscCents;
+          }
+        }
+
+        if (isTodayTx && !hasProjectTag) {
           final netCents = _FixedMath.toCents(_bridge, it['item_net'] as Object);
           todayRegularSpentCents += netCents;
-          if (dailyPoolId != null && it['budget_pool_id'] == dailyPoolId) {
+          todayRegularSavedCents += itemDiscCents;
+          if (dailyPoolId != null && poolId == dailyPoolId) {
             todayDailyPoolSpentCents += netCents;
+            todayDailyPoolSavedCents += itemDiscCents;
           }
         }
       }
@@ -540,17 +640,40 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     );
     final isTodayDailyOverBaseline = todayDailyPoolSpentCents > BigInt.zero &&
         todayDailyPoolSpentCents > dailyAllowanceCents;
+    final todayDailyRemainingCents =
+        dailyAllowanceCents - todayDailyPoolSpentCents;
+    final todayDailyOverCents = todayDailyPoolSpentCents > dailyAllowanceCents
+        ? todayDailyPoolSpentCents - dailyAllowanceCents
+        : BigInt.zero;
 
     final result = <String, dynamic>{
       'dailyPoolId': dailyPoolId,
       'dailyPoolName': dailyRow?['pool_name'] as String?,
       'remainingDays': remainingDays,
+      'daysInMonth': daysInMonth,
+      'elapsedDays': elapsedDays,
       'yesterdayClosingRemaining':
           _FixedMath.fromCents(yesterdayClosingRemainingCents),
       'dailyAllowance': _FixedMath.fromCents(dailyAllowanceCents),
       'todaySpent': _FixedMath.fromCents(todayRegularSpentCents),
+      'todaySaved': _FixedMath.fromCents(todayRegularSavedCents),
       'todayDailyPoolSpent': _FixedMath.fromCents(todayDailyPoolSpentCents),
+      'todayDailyPoolRemaining': _FixedMath.fromCents(todayDailyRemainingCents),
+      'todayDailyPoolSaved': _FixedMath.fromCents(todayDailyPoolSavedCents),
+      'todayDailyOverBaseline': _FixedMath.fromCents(todayDailyOverCents),
       'isTodayDailyOverBaseline': isTodayDailyOverBaseline,
+      'totalMonthlyBudget': _FixedMath.fromCents(totalBudgetCents),
+      'totalMonthlySpent': _FixedMath.fromCents(totalSpentCents),
+      'totalMonthlyRemaining': _FixedMath.fromCents(totalRemainingCents),
+      'totalMonthlySaved': _FixedMath.fromCents(totalSavedCents),
+      'totalMonthlyRollover': _FixedMath.fromCents(totalRolloverCents),
+      'hasMonthlyRollover': totalRolloverCents != BigInt.zero,
+      'monthlyRemainingPercent': monthlyRemainingPercent,
+      'monthlyVoucherSaved': _FixedMath.fromCents(monthlyVoucherSavedCents),
+      'monthlyOrderDiscountSaved':
+          _FixedMath.fromCents(monthlyOrderDiscountSavedCents),
+      'monthlyPendingHoldTotal': _FixedMath.fromCents(monthlyPendingHoldCents),
+      'monthlyPendingHoldCount': monthlyPendingHoldCount,
     };
     _overviewMetricsCache[cacheKey] = result;
     return Map<String, dynamic>.of(result);

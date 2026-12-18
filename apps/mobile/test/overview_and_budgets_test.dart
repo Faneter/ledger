@@ -256,7 +256,7 @@ void main() {
   });
 
   testWidgets(
-      'DailyAllowanceCard renders Scheme B dual metrics, full-month segmented bar with time marker, formula tooltip, 3-column footer, and bottom clearance',
+      'DailyAllowanceCard renders stacked MonthlyOverviewCard and TodayDecisionCard with layered bars, methodology dialog, and bottom clearance',
       (WidgetTester tester) async {
     await setPhoneViewport(tester);
     final engine = FlutterLedgerEngine();
@@ -289,7 +289,7 @@ void main() {
     );
 
     // Total budget 1500.00, net spent 952.93, saved 70.03, total remaining 547.07,
-    // POOL_DAILY remaining 389.38.
+    // POOL_DAILY remaining 389.38, today daily saved 40.00.
     engine.recordFromDsl(
       '日常采购 450.62 = 410.62',
       txDate: today,
@@ -308,32 +308,31 @@ void main() {
     final todayMetrics = engine.getOverviewTodayMetrics(currentYm);
     final remDays = (todayMetrics['remainingDays'] as num).toInt();
     final dailyAvail = todayMetrics['dailyAllowance'] as String;
+    final dailyRem = todayMetrics['todayDailyPoolRemaining'] as String;
+    final dailyRemNum = double.parse(dailyRem);
+    final dailyRemDisplay = dailyRemNum < 0
+        ? '-¥${dailyRemNum.abs().toStringAsFixed(2)}'
+        : '¥$dailyRem';
 
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
 
-    // No internal enum exposure or redundant inline formula row
+    // Stacked dual-card architecture without internal enum exposure
     expect(find.byType(DailyAllowanceCard), findsOneWidget);
+    expect(find.byType(MonthlyOverviewCard), findsOneWidget);
+    expect(find.byType(TodayDecisionCard), findsOneWidget);
     expect(find.textContaining('POOL_DAILY'), findsNothing);
     expect(find.textContaining('公式:'), findsNothing);
 
-    // Status bar + dual core metrics
+    // Card 1: MonthlyOverviewCard
     expect(find.text('全月总览 · 剩 $remDays 天'), findsOneWidget);
     expect(find.text('本月已省 ¥70.03'), findsOneWidget);
-    expect(find.text('今日生活日均'), findsOneWidget);
-    expect(find.text('¥$dailyAvail / 天'), findsOneWidget);
-    expect(find.text('全月总剩余'), findsOneWidget);
-    expect(find.text('¥547.07'), findsOneWidget);
+    expect(find.text('余 ¥547.07 / ¥1500.00 (剩 36.5%)'), findsOneWidget);
+    expect(find.text('已支净额 ¥952.93'), findsOneWidget);
 
-    // Tap left metric to inspect updated yesterday-close baseline tooltip
-    await tester.tap(find.text('今日生活日均'));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('按昨日结算余额 ÷ 剩余天数计算，今日内保持固定'), findsOneWidget);
-
-    // Global dual-segment progress bar uses full-month ratios + time marker
     final heroBar = tester.widget<SegmentedBudgetProgressBar>(
       find.descendant(
-        of: find.byType(DailyAllowanceCard),
+        of: find.byType(MonthlyOverviewCard),
         matching: find.byType(SegmentedBudgetProgressBar),
       ),
     );
@@ -346,28 +345,51 @@ void main() {
       closeTo(computeMonthTimeProgress(currentYm)!, 1e-6),
     );
 
-    // 3-column single-line footer: replaced repeated "已省" with "今日已花", plus daily-pool "今日已花" under 今日生活日均
-    expect(find.text('已省 ¥70.03'), findsNothing);
-    final totalBudgetText = tester.widget<Text>(find.text('总预算 ¥1500.00'));
-    final spentText = tester.widget<Text>(find.text('已支 ¥952.93'));
+    // Card 2: TodayDecisionCard + methodology dialog
+    expect(find.text('今日生活日均'), findsOneWidget);
+    expect(find.text('基准线 ¥$dailyAvail/天'), findsOneWidget);
+    expect(find.text('今日已花 ¥410.62'), findsOneWidget);
+    expect(find.text('今日余 $dailyRemDisplay'), findsOneWidget);
+    expect(find.text('今省 ¥40.00'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.info_outline_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('今日生活日均口径说明'), findsOneWidget);
+    expect(find.textContaining('(日常池剩余 ÷ 剩余天数)'), findsOneWidget);
+    expect(find.textContaining('project_tag_id IS NULL'), findsOneWidget);
+    expect(find.textContaining('POOL_DAILY'), findsNothing);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+
+    final dailyBar = tester.widget<DailyBudgetProgressBar>(
+      find.descendant(
+        of: find.byType(TodayDecisionCard),
+        matching: find.byType(DailyBudgetProgressBar),
+      ),
+    );
+    expect(dailyBar.label, '今日日常预算已用比例');
+
+    final monthSummaryText =
+        tester.widget<Text>(find.text('余 ¥547.07 / ¥1500.00 (剩 36.5%)'));
+    final monthSpentText = tester.widget<Text>(find.text('已支净额 ¥952.93'));
     final todayDailyPoolSpentText =
         tester.widget<Text>(find.text('今日已花 ¥410.62'));
-    final todaySpentText = tester.widget<Text>(find.text('今日已花 ¥952.93'));
-    final dailyNumText = tester.widget<Text>(find.text('¥$dailyAvail / 天'));
-    final totalRemText = tester.widget<Text>(find.text('¥547.07'));
+    final todayDailyRemText =
+        tester.widget<Text>(find.text('今日余 $dailyRemDisplay'));
+    final baselineText = tester.widget<Text>(find.text('基准线 ¥$dailyAvail/天'));
 
-    expect(todayDailyPoolSpentText.style?.color, const Color(0xFFD97706));
-    expect(todayDailyPoolSpentText.style?.fontWeight, FontWeight.w600);
-    expect(todaySpentText.style?.color, const Color(0xFFD97706));
-    expect(todaySpentText.style?.fontWeight, FontWeight.w600);
+    if (todayMetrics['isTodayDailyOverBaseline'] == true) {
+      expect(todayDailyPoolSpentText.style?.color, const Color(0xFFD97706));
+      expect(todayDailyPoolSpentText.style?.fontWeight, FontWeight.w700);
+      expect(dailyBar.isOverspent, isTrue);
+    }
 
     for (final w in <Text>[
-      totalBudgetText,
-      spentText,
+      monthSummaryText,
+      monthSpentText,
       todayDailyPoolSpentText,
-      todaySpentText,
-      dailyNumText,
-      totalRemText,
+      todayDailyRemText,
+      baselineText,
     ]) {
       expect(w.maxLines, 1);
       expect(
@@ -376,7 +398,7 @@ void main() {
       );
     }
 
-    // Adding, editing, and deleting a today transaction must keep 今日生活日均 constant
+    // Adding, editing, and deleting a today daily-pool transaction must keep 基准线 constant
     final extraTx = engine.recordManualTransaction(
       amount: '20.00',
       budgetPoolId: 'POOL_DAILY',
@@ -384,24 +406,24 @@ void main() {
       txDate: today,
     );
     await tester.pumpAndSettle();
-    expect(find.text('¥$dailyAvail / 天'), findsOneWidget);
+    expect(find.text('基准线 ¥$dailyAvail/天'), findsOneWidget);
     expect(find.text('今日已花 ¥430.62'), findsOneWidget);
-    expect(find.text('今日已花 ¥972.93'), findsOneWidget);
+    expect(find.text('已支净额 ¥972.93'), findsOneWidget);
 
     final extraTxId = (extraTx['header'] as Map<String, dynamic>)['id'] as String;
     engine.updateTransaction(extraTxId, <String, dynamic>{'total_gross': '30.00'});
     await tester.pumpAndSettle();
-    expect(find.text('¥$dailyAvail / 天'), findsOneWidget);
+    expect(find.text('基准线 ¥$dailyAvail/天'), findsOneWidget);
     expect(find.text('今日已花 ¥440.62'), findsOneWidget);
-    expect(find.text('今日已花 ¥982.93'), findsOneWidget);
+    expect(find.text('已支净额 ¥982.93'), findsOneWidget);
 
     engine.deleteTransaction(extraTxId);
     await tester.pumpAndSettle();
-    expect(find.text('¥$dailyAvail / 天'), findsOneWidget);
+    expect(find.text('基准线 ¥$dailyAvail/天'), findsOneWidget);
     expect(find.text('今日已花 ¥410.62'), findsOneWidget);
-    expect(find.text('今日已花 ¥952.93'), findsOneWidget);
+    expect(find.text('已支净额 ¥952.93'), findsOneWidget);
 
-    // Non-daily pool spend affects footer 今日已花 but not daily-pool 今日已花
+    // Non-daily pool spend affects Card 1 已支净额 but not Card 2 daily-pool 今日已花
     final flexTx = engine.recordManualTransaction(
       amount: '15.00',
       budgetPoolId: 'POOL_FLEX',
@@ -410,13 +432,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('今日已花 ¥410.62'), findsOneWidget);
-    expect(find.text('今日已花 ¥967.93'), findsOneWidget);
+    expect(find.text('已支净额 ¥967.93'), findsOneWidget);
     engine.deleteTransaction(
       (flexTx['header'] as Map<String, dynamic>)['id'] as String,
     );
     await tester.pumpAndSettle();
     expect(find.text('今日已花 ¥410.62'), findsOneWidget);
-    expect(find.text('今日已花 ¥952.93'), findsOneWidget);
+    expect(find.text('已支净额 ¥952.93'), findsOneWidget);
 
     // Bottom clearance >= 96 prevents +FAB overlap
     final listView = tester.widget<ListView>(
@@ -428,7 +450,7 @@ void main() {
     expect((listView.padding as EdgeInsets).bottom, greaterThanOrEqualTo(96));
     expect(tester.takeException(), isNull);
 
-    // Zero-discount state skips discount segment on hero bar
+    // Zero-discount state skips discount segment on MonthlyOverviewCard bar and omits 今省
     final zeroDiscEngine = FlutterLedgerEngine();
     zeroDiscEngine.upsertBudgetPool(
       id: 'POOL_DAILY',
@@ -456,14 +478,15 @@ void main() {
     await tester.pumpAndSettle();
     final zeroHeroBar = tester.widget<SegmentedBudgetProgressBar>(
       find.descendant(
-        of: find.byType(DailyAllowanceCard),
+        of: find.byType(MonthlyOverviewCard),
         matching: find.byType(SegmentedBudgetProgressBar),
       ),
     );
     expect(zeroHeroBar.spentRatio, closeTo(0.2, 1e-4));
     expect(zeroHeroBar.discountRatio, 0.0);
+    expect(find.textContaining('今省'), findsNothing);
 
-    // Zero today spend renders 今日已花 ¥0.00 without warning orange highlight
+    // Zero today spend renders 今日已花 ¥0.00 without warning highlight or overspend badge
     final emptyTodayEngine = FlutterLedgerEngine();
     emptyTodayEngine.upsertBudgetPool(
       id: 'POOL_DAILY',
@@ -483,9 +506,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('今日已花 ¥0.00'), findsNWidgets(2));
-    for (final widget in tester.widgetList<Text>(find.text('今日已花 ¥0.00'))) {
-      expect(widget.style?.color, isNot(const Color(0xFFD97706)));
-    }
+    final zeroSpentText = tester.widget<Text>(find.text('今日已花 ¥0.00'));
+    expect(zeroSpentText.style?.color, isNot(const Color(0xFFD97706)));
+    expect(find.textContaining('超支 ¥'), findsNothing);
   });
 }

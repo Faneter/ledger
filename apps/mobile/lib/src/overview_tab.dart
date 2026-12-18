@@ -2,8 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'ledger_engine.dart';
 import 'overview/daily_allowance_card.dart';
-import 'overview/pool_water_card.dart'
-    show PendingFxBanner, computeMonthTimeProgress;
+import 'overview/pool_water_card.dart' show PendingFxBanner;
 import 'ui_helpers.dart';
 
 class OverviewTab extends StatelessWidget {
@@ -22,29 +21,132 @@ class OverviewTab extends StatelessWidget {
   final Future<void> Function() onPullSync;
   final VoidCallback onEngineChanged;
 
+  void _showPendingHoldSheet(
+    BuildContext context,
+    List<Map<String, dynamic>> holdTxs,
+  ) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '本月待清算外币预授权 (${holdTxs.length})',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 10),
+              for (final tx in holdTxs)
+                Builder(
+                  builder: (_) {
+                    final h = tx['header'] as Map<String, dynamic>;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(
+                                  (h['merchant_or_note'] as String?) ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${h['original_currency']} ${h['original_amount']} · 冻结 ¥${h['hold_amount_cny']}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                    fontFeatures: const <FontFeature>[
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonal(
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              onSettleFx(tx);
+                            },
+                            child: const Text('去清算'),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final dashboard = engine.getMonthlyBudgetDashboard(selectedMonth);
     final todayMetrics = engine.getOverviewTodayMetrics(selectedMonth);
     final pendingFxTxs = engine.getPendingFxTransactions();
     final pendingRules = engine.getPendingRecurringRules(selectedMonth);
+    final monthPendingFxTxs = pendingFxTxs.where((tx) {
+      final h = tx['header'] as Map<String, dynamic>;
+      final txDate = (h['tx_date'] as String?) ?? '';
+      return txDate.startsWith(selectedMonth);
+    }).toList();
 
     final totalMonthBudgetText =
-        (dashboard['totalMonthlyBudget'] as String?) ?? '0.00';
+        (todayMetrics['totalMonthlyBudget'] as String?) ?? '0.00';
     final totalMonthNetSpentText =
-        (dashboard['totalMonthlySpent'] as String?) ?? '0.00';
+        (todayMetrics['totalMonthlySpent'] as String?) ?? '0.00';
+    final totalMonthRemainingText =
+        (todayMetrics['totalMonthlyRemaining'] as String?) ?? '0.00';
     final totalMonthSavedText =
-        (dashboard['totalMonthlySaved'] as String?) ?? '0.00';
+        (todayMetrics['totalMonthlySaved'] as String?) ?? '0.00';
+    final totalMonthRolloverText =
+        (todayMetrics['totalMonthlyRollover'] as String?) ?? '0.00';
 
     final totalBudget = double.tryParse(totalMonthBudgetText) ?? 0.0;
     final totalSpent = double.tryParse(totalMonthNetSpentText) ?? 0.0;
+    final totalRemaining = double.tryParse(totalMonthRemainingText) ?? 0.0;
     final totalSaved = double.tryParse(totalMonthSavedText) ?? 0.0;
-    final totalRemaining =
-        ((totalBudget * 100).round() - (totalSpent * 100).round()) / 100.0;
+    final totalRollover = double.tryParse(totalMonthRolloverText) ?? 0.0;
+
+    final daysInMonth = (todayMetrics['daysInMonth'] as num?)?.toInt() ?? 30;
+    final elapsedDays = (todayMetrics['elapsedDays'] as num?)?.toInt() ?? 0;
+    final monthTimeProgress = (daysInMonth > 0 && elapsedDays > 0)
+        ? (elapsedDays / daysInMonth).clamp(0.0, 1.0)
+        : null;
 
     final remDays = (todayMetrics['remainingDays'] as num?)?.toInt() ?? 15;
-    final monthTimeProgress = computeMonthTimeProgress(selectedMonth);
+    final dailyPoolRemainingText =
+        (todayMetrics['todayDailyPoolRemaining'] as String?) ?? '0.00';
+    final dailyPoolSavedText =
+        (todayMetrics['todayDailyPoolSaved'] as String?) ?? '0.00';
+    final pendingHoldTotalText =
+        (todayMetrics['monthlyPendingHoldTotal'] as String?) ?? '0.00';
 
     return RefreshIndicator(
       onRefresh: onPullSync,
@@ -143,7 +245,7 @@ class OverviewTab extends StatelessWidget {
               ),
           ],
 
-          // 3. Top Hero Card: Scheme B Dual-Metric & Full-Month Segmented Progress
+          // 3. Top Hero Stacked Dual Cards: Monthly Overview + Today Decision
           DailyAllowanceCard(
             dailyAvailableAmount:
                 (todayMetrics['dailyAllowance'] as String?) ?? '0.00',
@@ -151,8 +253,18 @@ class OverviewTab extends StatelessWidget {
             todaySpentText: (todayMetrics['todaySpent'] as String?) ?? '0.00',
             todayDailyPoolSpentText:
                 (todayMetrics['todayDailyPoolSpent'] as String?) ?? '0.00',
+            todayDailyPoolRemaining:
+                double.tryParse(dailyPoolRemainingText) ?? 0.0,
+            todayDailyPoolRemainingText: dailyPoolRemainingText,
+            todayDailyPoolSaved: double.tryParse(dailyPoolSavedText) ?? 0.0,
+            todayDailyPoolSavedText: dailyPoolSavedText,
+            todayDailyOverBaselineText:
+                (todayMetrics['todayDailyOverBaseline'] as String?) ?? '0.00',
             isTodayDailyOverBaseline:
                 todayMetrics['isTodayDailyOverBaseline'] == true,
+            yesterdayClosingRemainingText:
+                todayMetrics['yesterdayClosingRemaining'] as String?,
+            dailyPoolName: todayMetrics['dailyPoolName'] as String?,
             totalMonthBudget: totalBudget,
             totalMonthNetSpent: totalSpent,
             totalMonthRemaining: totalRemaining,
@@ -160,6 +272,24 @@ class OverviewTab extends StatelessWidget {
             totalMonthBudgetText: totalMonthBudgetText,
             totalMonthNetSpentText: totalMonthNetSpentText,
             totalMonthSavedText: totalMonthSavedText,
+            totalMonthRemainingText: totalMonthRemainingText,
+            totalMonthRollover: totalRollover,
+            hasMonthlyRollover: todayMetrics['hasMonthlyRollover'] == true,
+            monthlyRemainingPercent:
+                (todayMetrics['monthlyRemainingPercent'] as num?)?.toDouble(),
+            monthlyVoucherSavedText:
+                (todayMetrics['monthlyVoucherSaved'] as String?) ?? '0.00',
+            monthlyOrderDiscountSavedText:
+                (todayMetrics['monthlyOrderDiscountSaved'] as String?) ??
+                    '0.00',
+            monthlyPendingHoldTotal:
+                double.tryParse(pendingHoldTotalText) ?? 0.0,
+            monthlyPendingHoldTotalText: pendingHoldTotalText,
+            monthlyPendingHoldCount:
+                (todayMetrics['monthlyPendingHoldCount'] as num?)?.toInt() ?? 0,
+            onTapPendingHold: monthPendingFxTxs.isNotEmpty
+                ? () => _showPendingHoldSheet(context, monthPendingFxTxs)
+                : null,
             timeProgress: monthTimeProgress,
           ),
         ],
