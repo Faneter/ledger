@@ -39,6 +39,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
   String _lastThemePref = 'system';
   bool _lastUseMonet = true;
   String _lastUiStyle = kUiStyleMaterial;
+  String _lastNavScrollBehavior = kNavScrollCompact;
   String? _cachedThemeKey;
   ThemeData? _cachedLightTheme;
   ThemeData? _cachedDarkTheme;
@@ -88,6 +89,8 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     _lastThemePref = engine?.themeModePreference ?? 'system';
     _lastUseMonet = engine?.useMonetColor ?? true;
     _lastUiStyle = engine?.uiStylePreference ?? kUiStyleMaterial;
+    _lastNavScrollBehavior =
+        engine?.navScrollBehaviorPreference ?? kNavScrollCompact;
   }
 
   void _onEngineChangedForAppearance() {
@@ -96,12 +99,15 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     final nextTheme = engine.themeModePreference;
     final nextMonet = engine.useMonetColor;
     final nextUiStyle = engine.uiStylePreference;
+    final nextNavScroll = engine.navScrollBehaviorPreference;
     if (nextTheme != _lastThemePref ||
         nextMonet != _lastUseMonet ||
-        nextUiStyle != _lastUiStyle) {
+        nextUiStyle != _lastUiStyle ||
+        nextNavScroll != _lastNavScrollBehavior) {
       _lastThemePref = nextTheme;
       _lastUseMonet = nextMonet;
       _lastUiStyle = nextUiStyle;
+      _lastNavScrollBehavior = nextNavScroll;
       setState(() {});
     }
   }
@@ -163,8 +169,9 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     required String uiStyle,
     required bool useMonet,
     required int? monetSeedArgb,
+    required String navScrollBehavior,
   }) {
-    final key = '$uiStyle|$useMonet|$monetSeedArgb';
+    final key = '$uiStyle|$useMonet|$monetSeedArgb|$navScrollBehavior';
     if (_cachedThemeKey == key &&
         _cachedLightTheme != null &&
         _cachedDarkTheme != null) {
@@ -176,12 +183,14 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
       uiStyle: uiStyle,
       useMonet: useMonet,
       monetSeedArgb: monetSeedArgb,
+      navScrollBehavior: navScrollBehavior,
     );
     _cachedDarkTheme = buildLedgerTheme(
       brightness: Brightness.dark,
       uiStyle: uiStyle,
       useMonet: useMonet,
       monetSeedArgb: monetSeedArgb,
+      navScrollBehavior: navScrollBehavior,
     );
   }
 
@@ -190,11 +199,14 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     final engine = _activeEngine;
     final uiStyle = engine?.uiStylePreference ?? kUiStyleMaterial;
     final useMonet = engine?.useMonetColor ?? true;
+    final navScrollBehavior =
+        engine?.navScrollBehaviorPreference ?? kNavScrollCompact;
     final effectiveMonet = widget.monetSeedArgb ?? _monetSeedArgb;
     _ensureCachedThemes(
       uiStyle: uiStyle,
       useMonet: useMonet,
       monetSeedArgb: effectiveMonet,
+      navScrollBehavior: navScrollBehavior,
     );
     final themeMode = _resolveThemeMode();
 

@@ -88,6 +88,14 @@ abstract class _LedgerEngineBase {
   String get uiStylePreference =>
       settings['ui_style'] == 'cupertino' ? 'cupertino' : 'material';
 
+  String get navScrollBehaviorPreference {
+    final raw = settings['nav_scroll_behavior'];
+    if (raw == 'none' || raw == 'compact' || raw == 'hide') {
+      return raw!;
+    }
+    return 'compact';
+  }
+
   void addListener(void Function() listener) {
     _listeners.add(listener);
   }
@@ -163,6 +171,7 @@ abstract class _LedgerEngineBase {
     final prevThemeMode = settings['theme_mode'];
     final prevUseMonet = settings['use_monet_color'];
     final prevUiStyle = settings['ui_style'];
+    final prevNavScrollBehavior = settings['nav_scroll_behavior'];
     budgetPools = <Map<String, dynamic>>[];
     monthlyBudgets = <Map<String, dynamic>>[];
     categories = <Map<String, dynamic>>[];
@@ -191,6 +200,10 @@ abstract class _LedgerEngineBase {
       'ui_style': preserveAppearance && prevUiStyle != null
           ? prevUiStyle
           : 'material',
+      'nav_scroll_behavior':
+          preserveAppearance && prevNavScrollBehavior != null
+              ? prevNavScrollBehavior
+              : 'compact',
     };
     _txSeq = 0;
     _itemSeq = 0;

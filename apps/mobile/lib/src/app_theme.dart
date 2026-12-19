@@ -1,10 +1,15 @@
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoPageTransitionsBuilder, CupertinoThemeData;
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphNavThemeData, MorphUiStyle;
+import 'package:morph_ui/morph_ui.dart'
+    show MorphNavScrollBehavior, MorphNavThemeData, MorphUiStyle;
 
 const String kUiStyleMaterial = 'material';
 const String kUiStyleCupertino = 'cupertino';
+
+const String kNavScrollNone = 'none';
+const String kNavScrollCompact = 'compact';
+const String kNavScrollHide = 'hide';
 
 const Color kMaterialDefaultSeedColor = Color(0xFF0F766E);
 const Color kCupertinoLightAccentColor = Color(0xFF007AFF);
@@ -69,12 +74,26 @@ Color resolveThemeSeedColor({
   return kMaterialDefaultSeedColor;
 }
 
+MorphNavScrollBehavior resolveNavScrollBehavior(String preference) {
+  switch (preference) {
+    case kNavScrollNone:
+      return MorphNavScrollBehavior.none;
+    case kNavScrollHide:
+      return MorphNavScrollBehavior.hide;
+    case kNavScrollCompact:
+    default:
+      return MorphNavScrollBehavior.compact;
+  }
+}
+
 ThemeData buildLedgerTheme({
   required Brightness brightness,
   required String uiStyle,
   required bool useMonet,
   required int? monetSeedArgb,
+  String navScrollBehavior = kNavScrollCompact,
 }) {
+  final resolvedScrollBehavior = resolveNavScrollBehavior(navScrollBehavior);
   final seedColor = resolveThemeSeedColor(
     uiStyle: uiStyle,
     useMonet: useMonet,
@@ -99,9 +118,13 @@ ThemeData buildLedgerTheme({
           ),
         ),
       ),
-      extensions: const <ThemeExtension<dynamic>>[
-        LedgerUiStyleTheme(uiStyle: kUiStyleMaterial),
-        MorphNavThemeData(style: MorphUiStyle.material),
+      extensions: <ThemeExtension<dynamic>>[
+        const LedgerUiStyleTheme(uiStyle: kUiStyleMaterial),
+        MorphNavThemeData(
+          style: MorphUiStyle.material,
+          useSuperellipse: true,
+          scrollBehavior: resolvedScrollBehavior,
+        ),
       ],
     );
   }
@@ -240,9 +263,13 @@ ThemeData buildLedgerTheme({
         borderRadius: BorderRadius.circular(12),
       ),
     ),
-    extensions: const <ThemeExtension<dynamic>>[
-      LedgerUiStyleTheme(uiStyle: kUiStyleCupertino),
-      MorphNavThemeData(style: MorphUiStyle.cupertino),
+    extensions: <ThemeExtension<dynamic>>[
+      const LedgerUiStyleTheme(uiStyle: kUiStyleCupertino),
+      MorphNavThemeData(
+        style: MorphUiStyle.cupertino,
+        useSuperellipse: true,
+        scrollBehavior: resolvedScrollBehavior,
+      ),
     ],
   );
 }

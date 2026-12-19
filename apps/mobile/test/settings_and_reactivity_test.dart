@@ -244,6 +244,7 @@ void main() {
 
     // 1. Default style is Material with AdaptiveMorphNavScaffold & MorphFloatingNavBar (no blur)
     expect(engine.uiStylePreference, kUiStyleMaterial);
+    expect(engine.navScrollBehaviorPreference, kNavScrollCompact);
     expect(find.byType(AdaptiveMorphNavScaffold), findsOneWidget);
     expect(find.byType(MorphFloatingNavBar), findsOneWidget);
     expect(
@@ -263,6 +264,14 @@ void main() {
       appWidget.theme!.extension<MorphNavThemeData>()?.style,
       MorphUiStyle.material,
     );
+    expect(
+      appWidget.theme!.extension<MorphNavThemeData>()?.scrollBehavior,
+      MorphNavScrollBehavior.compact,
+    );
+    expect(
+      appWidget.theme!.extension<MorphNavThemeData>()?.useSuperellipse,
+      isTrue,
+    );
 
     await tester.tap(find.text('预算与专项'));
     await tester.pumpAndSettle();
@@ -272,7 +281,8 @@ void main() {
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     expect(find.text('设计风格'), findsOneWidget);
-    expect(find.byType(SegmentedButton<String>), findsNWidgets(2));
+    expect(find.text('导航栏滚动'), findsOneWidget);
+    expect(find.byType(SegmentedButton<String>), findsNWidgets(3));
 
     await tester.tap(find.text('Cupertino'));
     await tester.pumpAndSettle();
@@ -291,7 +301,25 @@ void main() {
     );
     expect(
       find.byType(CupertinoSlidingSegmentedControl<String>),
-      findsNWidgets(2),
+      findsNWidgets(3),
+    );
+    // Switch 导航栏滚动 to 隐藏 and then 常驻, verifying live theme extension updates
+    await tester.tap(find.text('隐藏'));
+    await tester.pumpAndSettle();
+    expect(engine.navScrollBehaviorPreference, kNavScrollHide);
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(
+      appWidget.theme!.extension<MorphNavThemeData>()?.scrollBehavior,
+      MorphNavScrollBehavior.hide,
+    );
+
+    await tester.tap(find.text('常驻'));
+    await tester.pumpAndSettle();
+    expect(engine.navScrollBehaviorPreference, kNavScrollNone);
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(
+      appWidget.theme!.extension<MorphNavThemeData>()?.scrollBehavior,
+      MorphNavScrollBehavior.none,
     );
     // Monet dynamic accent stays active in Cupertino mode while Monet is enabled
     expect(appWidget.theme!.colorScheme.primary, materialMonetPrimary);
@@ -324,6 +352,13 @@ void main() {
       findsNWidgets(2),
     );
     expect(
+      find.descendant(
+        of: find.byType(MorphFloatingNavBar),
+        matching: find.byType(ClipRSuperellipse),
+      ),
+      findsAtLeastNWidgets(1),
+    );
+    expect(
       find.byType(CupertinoSlidingSegmentedControl<int>),
       findsOneWidget,
     );
@@ -352,11 +387,14 @@ void main() {
     });
     final reloaded = FlutterLedgerEngine(storageFilePath: statePath);
     expect(reloaded.uiStylePreference, kUiStyleCupertino);
+    expect(reloaded.navScrollBehaviorPreference, kNavScrollNone);
 
     reloaded.resetToCleanState(preserveAppearance: true);
     expect(reloaded.uiStylePreference, kUiStyleCupertino);
+    expect(reloaded.navScrollBehaviorPreference, kNavScrollNone);
     reloaded.resetToCleanState(preserveAppearance: false);
     expect(reloaded.uiStylePreference, kUiStyleMaterial);
+    expect(reloaded.navScrollBehaviorPreference, kNavScrollCompact);
 
     // 5. Switch back to Material and verify tonal MorphFloatingNavBar (no blur) + SegmentedButton return
     await tester.tap(find.byTooltip('设置'));
@@ -382,5 +420,78 @@ void main() {
       findsNothing,
     );
     expect(find.byType(SegmentedButton<int>), findsOneWidget);
+  });
+
+  testWidgets(
+      'MorphFloatingNavBar compacts on downward vertical scroll and expands when scrolling back up',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    final engine = FlutterLedgerEngine();
+    final today = getLocalTodayDateStr();
+    final ym = today.substring(0, 7);
+    engine.upsertBudgetPool(
+      id: 'POOL_DAILY',
+      name: '高频饮食池',
+      poolType: 'DAILY',
+      isMonthlyBudget: true,
+    );
+    engine.setMonthlyBudget(
+      yearMonth: ym,
+      poolId: 'POOL_DAILY',
+      baseAllocation: '1500.00',
+    );
+    for (int i = 1; i <= 15; i++) {
+      engine.recordManualTransaction(
+        amount: '10.00',
+        budgetPoolId: 'POOL_DAILY',
+        merchantOrNote: '滚动测试消费 $i',
+        txDate: today,
+      );
+    }
+
+    await tester.pumpWidget(GeekLedgerApp(engine: engine));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('流水与周期'));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<MorphFloatingNavBar>(find.byType(MorphFloatingNavBar)).compact,
+      isFalse,
+    );
+    expect(
+      MorphNavScope.isMinimizedOf(
+        tester.element(find.byType(CustomScrollView)),
+      ),
+      isFalse,
+    );
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -180));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<MorphFloatingNavBar>(find.byType(MorphFloatingNavBar)).compact,
+      isTrue,
+    );
+    expect(
+      MorphNavScope.isMinimizedOf(
+        tester.element(find.byType(CustomScrollView)),
+      ),
+      isTrue,
+    );
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 180));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<MorphFloatingNavBar>(find.byType(MorphFloatingNavBar)).compact,
+      isFalse,
+    );
+    expect(
+      MorphNavScope.isMinimizedOf(
+        tester.element(find.byType(CustomScrollView)),
+      ),
+      isFalse,
+    );
   });
 }

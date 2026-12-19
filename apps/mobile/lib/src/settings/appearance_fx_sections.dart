@@ -25,6 +25,7 @@ class AppearanceSettingsSection extends StatelessWidget {
     final cs = theme.colorScheme;
     final currentThemePref = engine.themeModePreference;
     final currentUiStyle = engine.uiStylePreference;
+    final currentNavScroll = engine.navScrollBehaviorPreference;
     final isCupertino = currentUiStyle == kUiStyleCupertino;
     final useMonet = engine.useMonetColor;
     final monetAvailable = monetSeedArgb != null;
@@ -109,6 +110,43 @@ class AppearanceSettingsSection extends StatelessWidget {
                   selectedValue: currentUiStyle,
                   onChanged: (style) {
                     engine.updateAppearanceSettings(uiStyle: style);
+                    onLocalChanged();
+                    onAppearanceChanged();
+                  },
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '导航栏滚动',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                AdaptiveSegmentedControl<String>(
+                  showSelectedIcon: false,
+                  iconSize: 17,
+                  options: const <LedgerSegmentOption<String>>[
+                    LedgerSegmentOption<String>(
+                      value: kNavScrollNone,
+                      icon: Icons.push_pin_outlined,
+                      label: '常驻',
+                    ),
+                    LedgerSegmentOption<String>(
+                      value: kNavScrollCompact,
+                      icon: Icons.unfold_less_outlined,
+                      label: '精简',
+                    ),
+                    LedgerSegmentOption<String>(
+                      value: kNavScrollHide,
+                      icon: Icons.visibility_off_outlined,
+                      label: '隐藏',
+                    ),
+                  ],
+                  selectedValue: currentNavScroll,
+                  onChanged: (behavior) {
+                    engine.updateAppearanceSettings(
+                      navScrollBehavior: behavior,
+                    );
                     onLocalChanged();
                     onAppearanceChanged();
                   },

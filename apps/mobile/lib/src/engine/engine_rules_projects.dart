@@ -272,6 +272,7 @@ mixin _LedgerEngineRulesProjectsMixin
     String? themeMode,
     bool? useMonetColor,
     String? uiStyle,
+    String? navScrollBehavior,
   }) {
     if (themeMode == 'system' || themeMode == 'light' || themeMode == 'dark') {
       settings['theme_mode'] = themeMode!;
@@ -281,6 +282,11 @@ mixin _LedgerEngineRulesProjectsMixin
     }
     if (uiStyle == 'material' || uiStyle == 'cupertino') {
       settings['ui_style'] = uiStyle!;
+    }
+    if (navScrollBehavior == 'none' ||
+        navScrollBehavior == 'compact' ||
+        navScrollBehavior == 'hide') {
+      settings['nav_scroll_behavior'] = navScrollBehavior!;
     }
     scheduleSave();
   }
