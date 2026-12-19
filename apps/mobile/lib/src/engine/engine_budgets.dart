@@ -679,7 +679,7 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     return Map<String, dynamic>.of(result);
   }
 
-  List<Map<String, dynamic>> getRecentTransactions([int limit = 50]) {
+  void _ensureSortedActiveTxsCache() {
     if (_cachedRecentTxVersion != _stateVersion ||
         _cachedSortedActiveTxs == null) {
       final active = transactions
@@ -700,7 +700,17 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
       _cachedSortedActiveTxs = active;
       _cachedRecentTxVersion = _stateVersion;
     }
+  }
+
+  List<Map<String, dynamic>> getRecentTransactions([int limit = 50]) {
+    _ensureSortedActiveTxsCache();
     return _cachedSortedActiveTxs!.take(limit).map(_cloneMap).toList();
+  }
+
+  /// Returns all non-deleted transactions sorted by `tx_date` and `created_at` descending.
+  List<Map<String, dynamic>> getAllActiveTransactions() {
+    _ensureSortedActiveTxsCache();
+    return _cachedSortedActiveTxs!.map(_cloneMap).toList();
   }
 
   /// Returns all non-deleted transactions waiting for Mastercard FX settlement.

@@ -216,7 +216,7 @@ void main() {
     expect(find.text('省 ¥1.00'), findsOneWidget);
     expect(find.text('省 ¥0.15'), findsOneWidget);
     expect(find.text('省 ¥8.00'), findsOneWidget);
-    expect(find.textContaining('省 ¥9.15'), findsOneWidget);
+    expect(find.text('省 ¥9.15'), findsOneWidget);
 
     // Editing a platform_discount transaction pre-populates combined discount and preserves conservation
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -250));
@@ -255,7 +255,7 @@ void main() {
     expect(find.text('省 ¥0.50'), findsOneWidget);
     await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
     await tester.pumpAndSettle();
-    expect(find.textContaining('省 ¥8.65'), findsOneWidget);
+    expect(find.text('省 ¥8.65'), findsOneWidget);
 
     // Legacy header with duplicated platform_discount + payment_discount still displays (gross - net)
     engine.transactions.add(<String, dynamic>{
@@ -293,7 +293,7 @@ void main() {
     engine.upsertBudgetPool(id: 'POOL_FLEX', name: '弹性');
     await tester.pumpAndSettle();
     expect(find.text('省 ¥0.65'), findsOneWidget);
-    expect(find.textContaining('省 ¥9.30'), findsOneWidget);
+    expect(find.text('省 ¥9.30'), findsOneWidget);
 
     // Non-today date groups start collapsed by default, auto-expand on search, and toggle on tap
     expect(find.text('历史早餐'), findsNothing);

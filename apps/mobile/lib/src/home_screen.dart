@@ -62,7 +62,14 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
 
   static String _resolveInitialMonth(FlutterLedgerEngine engine) {
     final todayYm = getLocalTodayDateStr().substring(0, 7);
-    if (engine.monthlyBudgets.any((b) => b['year_month'] == todayYm)) {
+    final hasTodayBudget =
+        engine.monthlyBudgets.any((b) => b['year_month'] == todayYm);
+    final hasTodayTx = engine.transactions.any((tx) {
+      final h = tx['header'] as Map<String, dynamic>;
+      return h['is_deleted'] != true &&
+          ((h['tx_date'] as String?) ?? '').startsWith(todayYm);
+    });
+    if (hasTodayBudget || hasTodayTx) {
       return todayYm;
     }
     if (engine.monthlyBudgets.isNotEmpty) {
@@ -240,6 +247,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
           isVisible: _tabIndex == 1,
           builder: (context) => TimelineAndRecurringTab(
             engine: engine,
+            selectedMonth: _selectedMonth,
             onSettleFx: _showSettleFxDialog,
             onPullSync: _pullSync,
             onEngineChanged: _noopEngineChanged,
