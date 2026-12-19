@@ -1,11 +1,12 @@
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoSlidingSegmentedControl, CupertinoTabBar;
+    show CupertinoSlidingSegmentedControl;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geek_ledger_mobile/main.dart';
 import 'package:geek_ledger_mobile/src/app_theme.dart';
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
+import 'package:geek_ledger_mobile/src/widgets/floating_nav_bar.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'test_helpers.dart';
@@ -241,10 +242,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1. Default style is Material with NavigationBar and SegmentedButton
+    // 1. Default style is Material with FloatingLedgerNavBar (no blur) and SegmentedButton
     expect(engine.uiStylePreference, kUiStyleMaterial);
-    expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.byType(CupertinoTabBar), findsNothing);
+    expect(find.byType(FloatingLedgerNavBar), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(FloatingLedgerNavBar),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
     var appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
     final materialMonetPrimary = appWidget.theme!.colorScheme.primary;
     expect(
@@ -288,11 +295,17 @@ void main() {
     expect(appWidget.darkTheme!.colorScheme.primary, kCupertinoDarkAccentColor);
     expect(find.text('已关闭壁纸取色，当前使用默认 iOS 蓝主题'), findsOneWidget);
 
-    // 3. Return to Home: CupertinoTabBar & CupertinoSlidingSegmentedControl render cleanly
+    // 3. Return to Home: FloatingLedgerNavBar renders Liquid Glass blur & CupertinoSlidingSegmentedControl
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.byType(CupertinoTabBar), findsOneWidget);
-    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(FloatingLedgerNavBar), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(FloatingLedgerNavBar),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNWidgets(2),
+    );
     expect(
       find.byType(CupertinoSlidingSegmentedControl<int>),
       findsOneWidget,
@@ -305,7 +318,7 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.text('记一笔'));
+    await tester.tap(find.byTooltip('记一笔'));
     await tester.pumpAndSettle();
     expect(
       find.byType(CupertinoSlidingSegmentedControl<String>),
@@ -328,7 +341,7 @@ void main() {
     reloaded.resetToCleanState(preserveAppearance: false);
     expect(reloaded.uiStylePreference, kUiStyleMaterial);
 
-    // 5. Switch back to Material and verify NavigationBar + SegmentedButton return
+    // 5. Switch back to Material and verify tonal FloatingLedgerNavBar (no blur) + SegmentedButton return
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Material'));
@@ -337,8 +350,14 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.byType(CupertinoTabBar), findsNothing);
+    expect(find.byType(FloatingLedgerNavBar), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(FloatingLedgerNavBar),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
     expect(find.byType(SegmentedButton<int>), findsOneWidget);
   });
 }

@@ -6,6 +6,7 @@ import 'timeline/transaction_card.dart';
 import 'timeline/transaction_dialogs.dart';
 import 'ui_helpers.dart';
 import 'widgets/common_ui.dart';
+import 'widgets/floating_nav_bar.dart';
 
 class TimelineAndRecurringTab extends StatefulWidget {
   const TimelineAndRecurringTab({
@@ -533,18 +534,28 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
           ),
         ),
         if (filtered.isEmpty)
-          const SliverFillRemaining(
+          SliverFillRemaining(
             hasScrollBody: false,
             child: Padding(
-              padding: EdgeInsets.fromLTRB(16, 48, 16, 96),
-              child: Center(
-                child: Text('暂无匹配的交易流水，点击右下角「+ 记一笔」开始记录'),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                48,
+                16,
+                FloatingLedgerNavBar.listBottomPadding(context),
+              ),
+              child: const Center(
+                child: Text('暂无匹配的交易流水，点击右下角「+」开始记录'),
               ),
             ),
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              0,
+              16,
+              FloatingLedgerNavBar.listBottomPadding(context),
+            ),
             sliver: SliverList.builder(
               itemCount: flatEntries.length,
               itemBuilder: (context, index) {

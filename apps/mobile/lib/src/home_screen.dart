@@ -1,7 +1,5 @@
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTabBar;
 import 'package:material_ui/material_ui.dart';
 
-import 'app_theme.dart';
 import 'budgets_tab.dart';
 import 'ledger_engine.dart';
 import 'overview_tab.dart';
@@ -10,6 +8,7 @@ import 'quick_record_sheet.dart';
 import 'settings_page.dart';
 import 'timeline_tab.dart';
 import 'ui_helpers.dart';
+import 'widgets/floating_nav_bar.dart';
 import 'widgets/month_picker_dialog.dart';
 
 class LedgerHomeScreen extends StatefulWidget {
@@ -33,6 +32,25 @@ class LedgerHomeScreen extends StatefulWidget {
 }
 
 class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
+  static const List<FloatingNavDestination> _navDestinations =
+      <FloatingNavDestination>[
+    FloatingNavDestination(
+      icon: Icons.today_outlined,
+      selectedIcon: Icons.today,
+      label: '今日看板',
+    ),
+    FloatingNavDestination(
+      icon: Icons.receipt_long_outlined,
+      selectedIcon: Icons.receipt_long,
+      label: '流水与周期',
+    ),
+    FloatingNavDestination(
+      icon: Icons.pie_chart_outline,
+      selectedIcon: Icons.pie_chart,
+      label: '预算与专项',
+    ),
+  ];
+
   int _tabIndex = 0;
   late String _selectedMonth;
   String? _projectFilterTagId;
@@ -276,10 +294,9 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
   Widget build(BuildContext context) {
     final engine = widget.engine;
     final cs = Theme.of(context).colorScheme;
-    final isCupertino = isCupertinoUi(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
+      extendBody: true,
       appBar: AppBar(
         automaticallyImplyLeading: false,
         centerTitle: false,
@@ -337,72 +354,13 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
         ],
       ),
       body: _buildTabBody(engine),
-      floatingActionButton: isCupertino
-          ? FloatingActionButton.extended(
-              onPressed: () => _openQuickRecordSheet(),
-              shape: const StadiumBorder(),
-              elevation: 2,
-              highlightElevation: 3,
-              backgroundColor: cs.primary,
-              foregroundColor: cs.onPrimary,
-              splashColor: Colors.transparent,
-              icon: const Icon(Icons.add),
-              label: const Text('记一笔'),
-            )
-          : FloatingActionButton.extended(
-              onPressed: () => _openQuickRecordSheet(),
-              icon: const Icon(Icons.add),
-              label: const Text('记一笔'),
-            ),
-      bottomNavigationBar: isCupertino
-          ? CupertinoTabBar(
-              currentIndex: _tabIndex,
-              onTap: (idx) => setState(() => _tabIndex = idx),
-              activeColor: cs.primary,
-              inactiveColor: cs.onSurfaceVariant,
-              backgroundColor: isDark
-                  ? const Color(0xCC1C1C1E)
-                  : const Color(0xCCF9F9F9),
-              iconSize: 24,
-              items: const <BottomNavigationBarItem>[
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.today_outlined),
-                  activeIcon: Icon(Icons.today),
-                  label: '今日看板',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.receipt_long_outlined),
-                  activeIcon: Icon(Icons.receipt_long),
-                  label: '流水与周期',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.pie_chart_outline),
-                  activeIcon: Icon(Icons.pie_chart),
-                  label: '预算与专项',
-                ),
-              ],
-            )
-          : NavigationBar(
-              selectedIndex: _tabIndex,
-              onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-              destinations: const <NavigationDestination>[
-                NavigationDestination(
-                  icon: Icon(Icons.today_outlined),
-                  selectedIcon: Icon(Icons.today),
-                  label: '今日看板',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.receipt_long_outlined),
-                  selectedIcon: Icon(Icons.receipt_long),
-                  label: '流水与周期',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.pie_chart_outline),
-                  selectedIcon: Icon(Icons.pie_chart),
-                  label: '预算与专项',
-                ),
-              ],
-            ),
+      bottomNavigationBar: FloatingLedgerNavBar(
+        selectedIndex: _tabIndex,
+        destinations: _navDestinations,
+        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+        onActionPressed: () => _openQuickRecordSheet(),
+        actionTooltip: '记一笔',
+      ),
     );
   }
 }

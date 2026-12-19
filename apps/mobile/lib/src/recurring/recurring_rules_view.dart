@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../ledger_engine.dart';
 import '../ui_helpers.dart';
 import '../widgets/common_ui.dart';
+import '../widgets/floating_nav_bar.dart';
 import 'add_rule_dialog.dart';
 
 /// Recurring billing rules panel rendered inside TimelineAndRecurringTab.
@@ -50,7 +51,12 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        4,
+        16,
+        FloatingLedgerNavBar.listBottomPadding(context),
+      ),
       children: <Widget>[
         LedgerSectionHeader(
           title: '周期性扣款规则 (${engine.recurringRules.length})',

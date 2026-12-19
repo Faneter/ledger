@@ -233,6 +233,10 @@ void showLedgerSnackBar(
       SnackBar(
         content: Text(message),
         duration: duration,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
         backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
         action: (actionLabel != null && onAction != null)
             ? SnackBarAction(label: actionLabel, onPressed: onAction)

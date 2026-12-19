@@ -6,6 +6,7 @@ import 'overview/pool_water_card.dart';
 import 'overview/projects_section.dart';
 import 'ui_helpers.dart';
 import 'widgets/common_ui.dart';
+import 'widgets/floating_nav_bar.dart';
 
 /// Dedicated NavigationBar tab pairing Monthly Budget Pools and Detached Project Budgets.
 class BudgetsTab extends StatefulWidget {
@@ -134,7 +135,12 @@ class _BudgetsTabState extends State<BudgetsTab> {
             child: _segmentIndex == 0
                 ? ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 104),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      4,
+                      16,
+                      FloatingLedgerNavBar.listBottomPadding(context),
+                    ),
                     children: <Widget>[
                       LedgerSectionHeader(
                         title: '月度预算池水位 (${pools.length})',
@@ -172,7 +178,12 @@ class _BudgetsTabState extends State<BudgetsTab> {
                   )
                 : ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 104),
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      4,
+                      16,
+                      FloatingLedgerNavBar.listBottomPadding(context),
+                    ),
                     children: <Widget>[
                       ProjectsSection(
                         engine: engine,

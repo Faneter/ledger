@@ -49,7 +49,7 @@ void main() {
     expect(find.text('卡包与周期'), findsNothing);
     expect(find.text('卡包与引擎'), findsNothing);
     expect(find.byTooltip('设置'), findsOneWidget);
-    expect(find.text('记一笔'), findsOneWidget);
+    expect(find.byTooltip('记一笔'), findsOneWidget);
 
     // Navigate to Budgets & Projects page to verify empty budget pool & segmented tabs
     await tester.tap(find.text('预算与专项'));
@@ -63,7 +63,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Quick record works even when budgetPools is completely empty
-    await tester.tap(find.text('记一笔'));
+    await tester.tap(find.byTooltip('记一笔'));
     await tester.pumpAndSettle();
 
     final sheetField = find
@@ -92,7 +92,7 @@ void main() {
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('记一笔'));
+    await tester.tap(find.byTooltip('记一笔'));
     await tester.pumpAndSettle();
 
     expect(find.text('极速算式'), findsOneWidget);
@@ -141,7 +141,7 @@ void main() {
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('记一笔'));
+    await tester.tap(find.byTooltip('记一笔'));
     await tester.pumpAndSettle();
 
     final sheetField = find

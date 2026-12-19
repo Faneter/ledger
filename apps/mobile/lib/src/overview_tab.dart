@@ -4,6 +4,7 @@ import 'ledger_engine.dart';
 import 'overview/daily_allowance_card.dart';
 import 'overview/pool_water_card.dart' show PendingFxBanner;
 import 'ui_helpers.dart';
+import 'widgets/floating_nav_bar.dart';
 
 class OverviewTab extends StatelessWidget {
   const OverviewTab({
@@ -152,7 +153,12 @@ class OverviewTab extends StatelessWidget {
       onRefresh: onPullSync,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 104),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          FloatingLedgerNavBar.listBottomPadding(context),
+        ),
         children: <Widget>[
           // 1. Dynamic Pending Banner: Foreign Currency Pre-Auth Holds
           if (pendingFxTxs.isNotEmpty) ...<Widget>[
