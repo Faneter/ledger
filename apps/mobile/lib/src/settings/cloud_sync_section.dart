@@ -154,7 +154,7 @@ class CloudSyncSection extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 4),
-                SwitchListTile(
+                SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('仅存本地（暂停云同步）'),
                   subtitle: const Text('开启后所有操作仅记录在本地，不向服务端发请求'),

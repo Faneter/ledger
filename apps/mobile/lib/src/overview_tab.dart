@@ -148,7 +148,7 @@ class OverviewTab extends StatelessWidget {
     final pendingHoldTotalText =
         (todayMetrics['monthlyPendingHoldTotal'] as String?) ?? '0.00';
 
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: onPullSync,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),

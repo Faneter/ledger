@@ -50,21 +50,21 @@ class VisualRecordForm extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        SegmentedButton<String>(
-          segments: const <ButtonSegment<String>>[
-            ButtonSegment<String>(
+        AdaptiveSegmentedControl<String>(
+          options: const <LedgerSegmentOption<String>>[
+            LedgerSegmentOption<String>(
               value: 'EXPENSE',
-              icon: Icon(Icons.trending_down),
-              label: Text('支出'),
+              icon: Icons.trending_down,
+              label: '支出',
             ),
-            ButtonSegment<String>(
+            LedgerSegmentOption<String>(
               value: 'INCOME',
-              icon: Icon(Icons.trending_up),
-              label: Text('收入'),
+              icon: Icons.trending_up,
+              label: '收入',
             ),
           ],
-          selected: <String>{txType},
-          onSelectionChanged: (sel) => onTxTypeChanged(sel.first),
+          selectedValue: txType,
+          onChanged: onTxTypeChanged,
         ),
         const SizedBox(height: 12),
         Row(

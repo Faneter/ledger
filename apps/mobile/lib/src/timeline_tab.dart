@@ -223,7 +223,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
 
   @override
   Widget build(BuildContext context) {
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: widget.onPullSync,
       child: Column(
         children: <Widget>[
@@ -231,22 +231,22 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: SizedBox(
               width: double.infinity,
-              child: SegmentedButton<int>(
-                segments: const <ButtonSegment<int>>[
-                  ButtonSegment<int>(
+              child: AdaptiveSegmentedControl<int>(
+                options: const <LedgerSegmentOption<int>>[
+                  LedgerSegmentOption<int>(
                     value: 0,
-                    icon: Icon(Icons.receipt_long_outlined),
-                    label: Text('按日流水'),
+                    icon: Icons.receipt_long_outlined,
+                    label: '按日流水',
                   ),
-                  ButtonSegment<int>(
+                  LedgerSegmentOption<int>(
                     value: 1,
-                    icon: Icon(Icons.event_repeat_outlined),
-                    label: Text('周期扣款'),
+                    icon: Icons.event_repeat_outlined,
+                    label: '周期扣款',
                   ),
                 ],
-                selected: <int>{_segmentIndex},
-                onSelectionChanged: (sel) {
-                  setState(() => _segmentIndex = sel.first);
+                selectedValue: _segmentIndex,
+                onChanged: (idx) {
+                  setState(() => _segmentIndex = idx);
                 },
               ),
             ),

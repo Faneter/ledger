@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoSlidingSegmentedControl, CupertinoTabBar;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geek_ledger_mobile/main.dart';
+import 'package:geek_ledger_mobile/src/app_theme.dart';
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -200,5 +203,142 @@ void main() {
     expect(find.text('云同步与服务器'), findsOneWidget);
 
     engine.removeListener(listener);
+  });
+
+  testWidgets(
+      'SettingsPage switches between Material and Cupertino UI styles, preserves Monet accent, falls back to iOS blue, and persists ui_style',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    final tempDir =
+        Directory.systemTemp.createTempSync('geek_ledger_ui_style_');
+    addTearDown(() {
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    });
+    final statePath =
+        '${tempDir.path}${Platform.pathSeparator}ui_style_state.json';
+    final engine = FlutterLedgerEngine(storageFilePath: statePath);
+    addTearDown(engine.dispose);
+    engine.upsertBudgetPool(
+      id: 'POOL_DAILY',
+      name: '高频饮食池',
+      poolType: 'DAILY',
+      isMonthlyBudget: true,
+    );
+    engine.setMonthlyBudget(
+      yearMonth: getLocalTodayDateStr().substring(0, 7),
+      poolId: 'POOL_DAILY',
+      baseAllocation: '500.00',
+    );
+
+    const monetArgb = 0xFF8B5CF6;
+    await tester.pumpWidget(
+      GeekLedgerApp(
+        engine: engine,
+        monetSeedArgb: monetArgb,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. Default style is Material with NavigationBar and SegmentedButton
+    expect(engine.uiStylePreference, kUiStyleMaterial);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(CupertinoTabBar), findsNothing);
+    var appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    final materialMonetPrimary = appWidget.theme!.colorScheme.primary;
+    expect(
+      appWidget.theme!.extension<LedgerUiStyleTheme>()?.isCupertino,
+      isFalse,
+    );
+
+    await tester.tap(find.text('预算与专项'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SegmentedButton<int>), findsOneWidget);
+
+    // 2. Open Settings and switch 设计风格 to Cupertino
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('设计风格'), findsOneWidget);
+    expect(find.byType(SegmentedButton<String>), findsNWidgets(2));
+
+    await tester.tap(find.text('Cupertino'));
+    await tester.pumpAndSettle();
+
+    expect(engine.uiStylePreference, kUiStyleCupertino);
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(appWidget.theme!.platform, TargetPlatform.iOS);
+    expect(appWidget.theme!.splashFactory, NoSplash.splashFactory);
+    expect(
+      appWidget.theme!.extension<LedgerUiStyleTheme>()?.isCupertino,
+      isTrue,
+    );
+    expect(
+      find.byType(CupertinoSlidingSegmentedControl<String>),
+      findsNWidgets(2),
+    );
+    // Monet dynamic accent stays active in Cupertino mode while Monet is enabled
+    expect(appWidget.theme!.colorScheme.primary, materialMonetPrimary);
+
+    // Toggling off Monet falls back to iOS System Blue (#007AFF)
+    await tester.tap(find.text('莫奈取色 (Material You)'));
+    await tester.pumpAndSettle();
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(appWidget.theme!.colorScheme.primary, kCupertinoLightAccentColor);
+    expect(appWidget.darkTheme!.colorScheme.primary, kCupertinoDarkAccentColor);
+    expect(find.text('已关闭壁纸取色，当前使用默认 iOS 蓝主题'), findsOneWidget);
+
+    // 3. Return to Home: CupertinoTabBar & CupertinoSlidingSegmentedControl render cleanly
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(CupertinoTabBar), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(
+      find.byType(CupertinoSlidingSegmentedControl<int>),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('流水与周期'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byType(CupertinoSlidingSegmentedControl<int>),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('记一笔'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byType(CupertinoSlidingSegmentedControl<String>),
+      findsOneWidget,
+    );
+    // Close bottom sheet
+    await tester.tapAt(const Offset(180, 40));
+    await tester.pumpAndSettle();
+
+    // 4. Persistence & resetToCleanState behavior
+    await tester.pumpAndSettle(const Duration(milliseconds: 150));
+    await tester.runAsync(() async {
+      await engine.flushPendingSaves();
+    });
+    final reloaded = FlutterLedgerEngine(storageFilePath: statePath);
+    expect(reloaded.uiStylePreference, kUiStyleCupertino);
+
+    reloaded.resetToCleanState(preserveAppearance: true);
+    expect(reloaded.uiStylePreference, kUiStyleCupertino);
+    reloaded.resetToCleanState(preserveAppearance: false);
+    expect(reloaded.uiStylePreference, kUiStyleMaterial);
+
+    // 5. Switch back to Material and verify NavigationBar + SegmentedButton return
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Material'));
+    await tester.pumpAndSettle();
+    expect(engine.uiStylePreference, kUiStyleMaterial);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(CupertinoTabBar), findsNothing);
+    expect(find.byType(SegmentedButton<int>), findsOneWidget);
   });
 }

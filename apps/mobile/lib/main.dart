@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'src/app_theme.dart';
 import 'src/home_screen.dart';
 import 'src/ledger_engine.dart';
 import 'src/platform_backup.dart';
@@ -37,7 +38,8 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
   int? _monetSeedArgb;
   String _lastThemePref = 'system';
   bool _lastUseMonet = true;
-  int? _cachedSeedArgb;
+  String _lastUiStyle = kUiStyleMaterial;
+  String? _cachedThemeKey;
   ThemeData? _cachedLightTheme;
   ThemeData? _cachedDarkTheme;
 
@@ -85,6 +87,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     final engine = _activeEngine;
     _lastThemePref = engine?.themeModePreference ?? 'system';
     _lastUseMonet = engine?.useMonetColor ?? true;
+    _lastUiStyle = engine?.uiStylePreference ?? kUiStyleMaterial;
   }
 
   void _onEngineChangedForAppearance() {
@@ -92,9 +95,13 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     if (!mounted || engine == null) return;
     final nextTheme = engine.themeModePreference;
     final nextMonet = engine.useMonetColor;
-    if (nextTheme != _lastThemePref || nextMonet != _lastUseMonet) {
+    final nextUiStyle = engine.uiStylePreference;
+    if (nextTheme != _lastThemePref ||
+        nextMonet != _lastUseMonet ||
+        nextUiStyle != _lastUiStyle) {
       _lastThemePref = nextTheme;
       _lastUseMonet = nextMonet;
+      _lastUiStyle = nextUiStyle;
       setState(() {});
     }
   }
@@ -152,54 +159,44 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     }
   }
 
-  Color _resolveSeedColor() {
-    final engine = _activeEngine;
-    final useMonet = engine?.useMonetColor ?? true;
-    final effectiveMonet = widget.monetSeedArgb ?? _monetSeedArgb;
-    if (useMonet && effectiveMonet != null) {
-      return Color(effectiveMonet);
-    }
-    return const Color(0xFF0F766E);
-  }
-
-  void _ensureCachedThemes(Color seedColor) {
-    final argb = seedColor.toARGB32();
-    if (_cachedSeedArgb == argb &&
+  void _ensureCachedThemes({
+    required String uiStyle,
+    required bool useMonet,
+    required int? monetSeedArgb,
+  }) {
+    final key = '$uiStyle|$useMonet|$monetSeedArgb';
+    if (_cachedThemeKey == key &&
         _cachedLightTheme != null &&
         _cachedDarkTheme != null) {
       return;
     }
-    _cachedSeedArgb = argb;
-    _cachedLightTheme = _buildTheme(Brightness.light, seedColor);
-    _cachedDarkTheme = _buildTheme(Brightness.dark, seedColor);
-  }
-
-  ThemeData _buildTheme(Brightness brightness, Color seedColor) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: seedColor,
-      brightness: brightness,
+    _cachedThemeKey = key;
+    _cachedLightTheme = buildLedgerTheme(
+      brightness: Brightness.light,
+      uiStyle: uiStyle,
+      useMonet: useMonet,
+      monetSeedArgb: monetSeedArgb,
     );
-    return ThemeData(
-      colorScheme: scheme,
-      useMaterial3: true,
-      cardTheme: CardThemeData(
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.45),
-          ),
-        ),
-      ),
+    _cachedDarkTheme = buildLedgerTheme(
+      brightness: Brightness.dark,
+      uiStyle: uiStyle,
+      useMonet: useMonet,
+      monetSeedArgb: monetSeedArgb,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final seedColor = _resolveSeedColor();
-    _ensureCachedThemes(seedColor);
-    final themeMode = _resolveThemeMode();
     final engine = _activeEngine;
+    final uiStyle = engine?.uiStylePreference ?? kUiStyleMaterial;
+    final useMonet = engine?.useMonetColor ?? true;
+    final effectiveMonet = widget.monetSeedArgb ?? _monetSeedArgb;
+    _ensureCachedThemes(
+      uiStyle: uiStyle,
+      useMonet: useMonet,
+      monetSeedArgb: effectiveMonet,
+    );
+    final themeMode = _resolveThemeMode();
 
     return MaterialApp(
       title: 'Geek Ledger',

@@ -85,6 +85,9 @@ abstract class _LedgerEngineBase {
 
   bool get useMonetColor => settings['use_monet_color'] != 'false';
 
+  String get uiStylePreference =>
+      settings['ui_style'] == 'cupertino' ? 'cupertino' : 'material';
+
   void addListener(void Function() listener) {
     _listeners.add(listener);
   }
@@ -159,6 +162,7 @@ abstract class _LedgerEngineBase {
   void resetToCleanState({bool preserveAppearance = false}) {
     final prevThemeMode = settings['theme_mode'];
     final prevUseMonet = settings['use_monet_color'];
+    final prevUiStyle = settings['ui_style'];
     budgetPools = <Map<String, dynamic>>[];
     monthlyBudgets = <Map<String, dynamic>>[];
     categories = <Map<String, dynamic>>[];
@@ -184,6 +188,9 @@ abstract class _LedgerEngineBase {
       'use_monet_color': preserveAppearance && prevUseMonet != null
           ? prevUseMonet
           : 'true',
+      'ui_style': preserveAppearance && prevUiStyle != null
+          ? prevUiStyle
+          : 'material',
     };
     _txSeq = 0;
     _itemSeq = 0;

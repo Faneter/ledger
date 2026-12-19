@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app_theme.dart';
 import '../ledger_engine.dart';
 import '../widgets/common_ui.dart';
 
@@ -20,10 +21,20 @@ class AppearanceSettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final currentThemePref = engine.themeModePreference;
+    final currentUiStyle = engine.uiStylePreference;
+    final isCupertino = currentUiStyle == kUiStyleCupertino;
     final useMonet = engine.useMonetColor;
     final monetAvailable = monetSeedArgb != null;
+    final defaultThemeLabel = isCupertino ? '默认 iOS 蓝主题' : '默认青绿主题';
+    final previewColor = resolveThemeSeedColor(
+      uiStyle: currentUiStyle,
+      useMonet: useMonet,
+      monetSeedArgb: monetSeedArgb,
+      brightness: theme.brightness,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -45,34 +56,65 @@ class AppearanceSettingsSection extends StatelessWidget {
                       ),
                 ),
                 const SizedBox(height: 8),
-                SegmentedButton<String>(
+                AdaptiveSegmentedControl<String>(
                   showSelectedIcon: false,
-                  segments: const <ButtonSegment<String>>[
-                    ButtonSegment<String>(
+                  iconSize: 17,
+                  options: const <LedgerSegmentOption<String>>[
+                    LedgerSegmentOption<String>(
                       value: 'system',
-                      icon: Icon(Icons.brightness_auto_outlined, size: 17),
-                      label: Text('跟随系统'),
+                      icon: Icons.brightness_auto_outlined,
+                      label: '跟随系统',
                     ),
-                    ButtonSegment<String>(
+                    LedgerSegmentOption<String>(
                       value: 'light',
-                      icon: Icon(Icons.light_mode_outlined, size: 17),
-                      label: Text('浅色'),
+                      icon: Icons.light_mode_outlined,
+                      label: '浅色',
                     ),
-                    ButtonSegment<String>(
+                    LedgerSegmentOption<String>(
                       value: 'dark',
-                      icon: Icon(Icons.dark_mode_outlined, size: 17),
-                      label: Text('深色'),
+                      icon: Icons.dark_mode_outlined,
+                      label: '深色',
                     ),
                   ],
-                  selected: <String>{currentThemePref},
-                  onSelectionChanged: (sel) {
-                    engine.updateAppearanceSettings(themeMode: sel.first);
+                  selectedValue: currentThemePref,
+                  onChanged: (mode) {
+                    engine.updateAppearanceSettings(themeMode: mode);
+                    onLocalChanged();
+                    onAppearanceChanged();
+                  },
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '设计风格',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                AdaptiveSegmentedControl<String>(
+                  showSelectedIcon: false,
+                  iconSize: 17,
+                  options: const <LedgerSegmentOption<String>>[
+                    LedgerSegmentOption<String>(
+                      value: kUiStyleMaterial,
+                      icon: Icons.android_outlined,
+                      label: 'Material',
+                    ),
+                    LedgerSegmentOption<String>(
+                      value: kUiStyleCupertino,
+                      icon: Icons.phone_iphone_outlined,
+                      label: 'Cupertino',
+                    ),
+                  ],
+                  selectedValue: currentUiStyle,
+                  onChanged: (style) {
+                    engine.updateAppearanceSettings(uiStyle: style);
                     onLocalChanged();
                     onAppearanceChanged();
                   },
                 ),
                 const Divider(height: 22),
-                SwitchListTile(
+                SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   title: Row(
                     children: <Widget>[
@@ -82,9 +124,7 @@ class AppearanceSettingsSection extends StatelessWidget {
                         width: 14,
                         height: 14,
                         decoration: BoxDecoration(
-                          color: useMonet && monetAvailable
-                              ? Color(monetSeedArgb!)
-                              : const Color(0xFF0F766E),
+                          color: previewColor,
                           shape: BoxShape.circle,
                           border: Border.all(
                             color: cs.outlineVariant,
@@ -98,8 +138,8 @@ class AppearanceSettingsSection extends StatelessWidget {
                     monetAvailable
                         ? (useMonet
                             ? '已从系统壁纸提取动态主题色'
-                            : '已关闭壁纸取色，当前使用默认青绿主题')
-                        : '当前设备暂未提供壁纸取色接口，使用默认青绿主题',
+                            : '已关闭壁纸取色，当前使用$defaultThemeLabel')
+                        : '当前设备暂未提供壁纸取色接口，使用$defaultThemeLabel',
                   ),
                   value: useMonet,
                   onChanged: (v) {

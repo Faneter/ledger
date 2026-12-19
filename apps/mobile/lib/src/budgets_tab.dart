@@ -102,7 +102,7 @@ class _BudgetsTabState extends State<BudgetsTab> {
     final remDays = (dailySummary['remainingDays'] as num?)?.toInt() ?? 15;
     final monthTimeProgress = computeMonthTimeProgress(selectedMonth);
 
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: widget.onPullSync,
       child: Column(
         children: <Widget>[
@@ -110,22 +110,22 @@ class _BudgetsTabState extends State<BudgetsTab> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: SizedBox(
               width: double.infinity,
-              child: SegmentedButton<int>(
-                segments: const <ButtonSegment<int>>[
-                  ButtonSegment<int>(
+              child: AdaptiveSegmentedControl<int>(
+                options: const <LedgerSegmentOption<int>>[
+                  LedgerSegmentOption<int>(
                     value: 0,
-                    icon: Icon(Icons.account_balance_wallet_outlined),
-                    label: Text('月度预算池'),
+                    icon: Icons.account_balance_wallet_outlined,
+                    label: '月度预算池',
                   ),
-                  ButtonSegment<int>(
+                  LedgerSegmentOption<int>(
                     value: 1,
-                    icon: Icon(Icons.flag_outlined),
-                    label: Text('专项预算'),
+                    icon: Icons.flag_outlined,
+                    label: '专项预算',
                   ),
                 ],
-                selected: <int>{_segmentIndex},
-                onSelectionChanged: (sel) {
-                  setState(() => _segmentIndex = sel.first);
+                selectedValue: _segmentIndex,
+                onChanged: (idx) {
+                  setState(() => _segmentIndex = idx);
                 },
               ),
             ),

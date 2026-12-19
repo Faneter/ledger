@@ -271,12 +271,16 @@ mixin _LedgerEngineRulesProjectsMixin
   void updateAppearanceSettings({
     String? themeMode,
     bool? useMonetColor,
+    String? uiStyle,
   }) {
     if (themeMode == 'system' || themeMode == 'light' || themeMode == 'dark') {
       settings['theme_mode'] = themeMode!;
     }
     if (useMonetColor != null) {
       settings['use_monet_color'] = useMonetColor ? 'true' : 'false';
+    }
+    if (uiStyle == 'material' || uiStyle == 'cupertino') {
+      settings['ui_style'] = uiStyle!;
     }
     scheduleSave();
   }

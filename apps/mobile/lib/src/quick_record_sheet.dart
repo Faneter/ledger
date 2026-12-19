@@ -5,6 +5,7 @@ import 'quick_record/dsl_accessory_bar.dart';
 import 'quick_record/dsl_preview_card.dart';
 import 'quick_record/visual_record_form.dart';
 import 'ui_helpers.dart';
+import 'widgets/common_ui.dart';
 
 /// Opens the mobile "Geek Formula & Visual Record" bottom sheet.
 /// Returns the created transaction map when submitted, or `null` if dismissed.
@@ -306,24 +307,24 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
               child: Row(
                 children: <Widget>[
                   Expanded(
-                    child: SegmentedButton<String>(
+                    child: AdaptiveSegmentedControl<String>(
                       showSelectedIcon: false,
-                      segments: const <ButtonSegment<String>>[
-                        ButtonSegment<String>(
+                      options: const <LedgerSegmentOption<String>>[
+                        LedgerSegmentOption<String>(
                           value: 'dsl',
-                          icon: Icon(Icons.bolt_outlined, size: 18),
-                          label: Text('极速算式'),
+                          icon: Icons.bolt_outlined,
+                          label: '极速算式',
                         ),
-                        ButtonSegment<String>(
+                        LedgerSegmentOption<String>(
                           value: 'visual',
-                          icon: Icon(Icons.edit_note_outlined, size: 18),
-                          label: Text('可视化表单'),
+                          icon: Icons.edit_note_outlined,
+                          label: '可视化表单',
                         ),
                       ],
-                      selected: <String>{_mode},
-                      onSelectionChanged: (sel) {
+                      selectedValue: _mode,
+                      onChanged: (mode) {
                         setState(() {
-                          _mode = sel.first;
+                          _mode = mode;
                           _errorMsg = null;
                         });
                       },

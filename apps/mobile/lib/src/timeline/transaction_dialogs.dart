@@ -251,7 +251,7 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
               ],
             ),
             const SizedBox(height: 8),
-            SwitchListTile(
+            SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               title: const Text('进行中 (勾选后在记账标签栏显示)'),
               value: _isActive,
