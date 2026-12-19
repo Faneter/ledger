@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphNavScope;
 
 import 'ledger_engine.dart';
 import 'recurring/recurring_rules_view.dart';
@@ -6,7 +7,6 @@ import 'timeline/transaction_card.dart';
 import 'timeline/transaction_dialogs.dart';
 import 'ui_helpers.dart';
 import 'widgets/common_ui.dart';
-import 'widgets/floating_nav_bar.dart';
 
 class TimelineAndRecurringTab extends StatefulWidget {
   const TimelineAndRecurringTab({
@@ -70,6 +70,16 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
   String _cachedTypeFilter = 'ALL';
   String _cachedTargetFilter = 'ALL';
   List<Map<String, dynamic>> _cachedFilteredTxs = const <Map<String, dynamic>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.externalFilterNonce > 0 &&
+        widget.externalProjectFilter != null) {
+      _targetFilter = 'PROJECT:${widget.externalProjectFilter}';
+      _segmentIndex = 0;
+    }
+  }
 
   @override
   void didUpdateWidget(covariant TimelineAndRecurringTab oldWidget) {
@@ -541,7 +551,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                 16,
                 48,
                 16,
-                FloatingLedgerNavBar.listBottomPadding(context),
+                MorphNavScope.bottomPaddingOf(context, extra: 24),
               ),
               child: const Center(
                 child: Text('暂无匹配的交易流水，点击右下角「+」开始记录'),
@@ -554,7 +564,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
               16,
               0,
               16,
-              FloatingLedgerNavBar.listBottomPadding(context),
+              MorphNavScope.bottomPaddingOf(context, extra: 24),
             ),
             sliver: SliverList.builder(
               itemCount: flatEntries.length,

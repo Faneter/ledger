@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphNavScope;
 
 import '../ledger_engine.dart';
 import '../ui_helpers.dart';
 import '../widgets/common_ui.dart';
-import '../widgets/floating_nav_bar.dart';
 import 'add_rule_dialog.dart';
 
 /// Recurring billing rules panel rendered inside TimelineAndRecurringTab.
@@ -55,7 +55,7 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
         16,
         4,
         16,
-        FloatingLedgerNavBar.listBottomPadding(context),
+        MorphNavScope.bottomPaddingOf(context, extra: 24),
       ),
       children: <Widget>[
         LedgerSectionHeader(

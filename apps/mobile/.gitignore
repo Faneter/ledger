@@ -12,3 +12,4 @@ doc/api/
 .idea/
 # Widget Preview related
 .widget_preview/
+pubspec_overrides.yaml

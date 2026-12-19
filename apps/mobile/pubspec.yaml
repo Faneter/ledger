@@ -12,6 +12,7 @@ dependencies:
     sdk: flutter
   jni: ^1.1.2
   material_ui: ^1.11.0
+  morph_ui: ^0.1.0
 
 dev_dependencies:
   ffigen: ^23.0.0

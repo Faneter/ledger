@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphNavScope;
 
 import 'ledger_engine.dart';
 import 'overview/daily_allowance_card.dart';
 import 'overview/pool_water_card.dart' show PendingFxBanner;
 import 'ui_helpers.dart';
-import 'widgets/floating_nav_bar.dart';
 
 class OverviewTab extends StatelessWidget {
   const OverviewTab({
@@ -157,7 +157,7 @@ class OverviewTab extends StatelessWidget {
           16,
           12,
           16,
-          FloatingLedgerNavBar.listBottomPadding(context),
+          MorphNavScope.bottomPaddingOf(context, extra: 24),
         ),
         children: <Widget>[
           // 1. Dynamic Pending Banner: Foreign Currency Pre-Auth Holds

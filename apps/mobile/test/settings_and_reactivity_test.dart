@@ -6,8 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geek_ledger_mobile/main.dart';
 import 'package:geek_ledger_mobile/src/app_theme.dart';
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
-import 'package:geek_ledger_mobile/src/widgets/floating_nav_bar.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart';
 
 import 'test_helpers.dart';
 
@@ -242,12 +242,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1. Default style is Material with FloatingLedgerNavBar (no blur) and SegmentedButton
+    // 1. Default style is Material with AdaptiveMorphNavScaffold & MorphFloatingNavBar (no blur)
     expect(engine.uiStylePreference, kUiStyleMaterial);
-    expect(find.byType(FloatingLedgerNavBar), findsOneWidget);
+    expect(find.byType(AdaptiveMorphNavScaffold), findsOneWidget);
+    expect(find.byType(MorphFloatingNavBar), findsOneWidget);
     expect(
       find.descendant(
-        of: find.byType(FloatingLedgerNavBar),
+        of: find.byType(MorphFloatingNavBar),
         matching: find.byType(BackdropFilter),
       ),
       findsNothing,
@@ -257,6 +258,10 @@ void main() {
     expect(
       appWidget.theme!.extension<LedgerUiStyleTheme>()?.isCupertino,
       isFalse,
+    );
+    expect(
+      appWidget.theme!.extension<MorphNavThemeData>()?.style,
+      MorphUiStyle.material,
     );
 
     await tester.tap(find.text('预算与专项'));
@@ -281,6 +286,10 @@ void main() {
       isTrue,
     );
     expect(
+      appWidget.theme!.extension<MorphNavThemeData>()?.style,
+      MorphUiStyle.cupertino,
+    );
+    expect(
       find.byType(CupertinoSlidingSegmentedControl<String>),
       findsNWidgets(2),
     );
@@ -295,13 +304,21 @@ void main() {
     expect(appWidget.darkTheme!.colorScheme.primary, kCupertinoDarkAccentColor);
     expect(find.text('已关闭壁纸取色，当前使用默认 iOS 蓝主题'), findsOneWidget);
 
-    // 3. Return to Home: FloatingLedgerNavBar renders Liquid Glass blur & CupertinoSlidingSegmentedControl
+    // 3. Return to Home: MorphFloatingNavBar renders Liquid Glass blur inside BackdropGroup
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.byType(FloatingLedgerNavBar), findsOneWidget);
+    expect(find.byType(AdaptiveMorphNavScaffold), findsOneWidget);
+    expect(find.byType(MorphFloatingNavBar), findsOneWidget);
     expect(
       find.descendant(
-        of: find.byType(FloatingLedgerNavBar),
+        of: find.byType(MorphFloatingNavBar),
+        matching: find.byType(BackdropGroup),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MorphFloatingNavBar),
         matching: find.byType(BackdropFilter),
       ),
       findsNWidgets(2),
@@ -341,19 +358,25 @@ void main() {
     reloaded.resetToCleanState(preserveAppearance: false);
     expect(reloaded.uiStylePreference, kUiStyleMaterial);
 
-    // 5. Switch back to Material and verify tonal FloatingLedgerNavBar (no blur) + SegmentedButton return
+    // 5. Switch back to Material and verify tonal MorphFloatingNavBar (no blur) + SegmentedButton return
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Material'));
     await tester.pumpAndSettle();
     expect(engine.uiStylePreference, kUiStyleMaterial);
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(
+      appWidget.theme!.extension<MorphNavThemeData>()?.style,
+      MorphUiStyle.material,
+    );
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.byType(FloatingLedgerNavBar), findsOneWidget);
+    expect(find.byType(AdaptiveMorphNavScaffold), findsOneWidget);
+    expect(find.byType(MorphFloatingNavBar), findsOneWidget);
     expect(
       find.descendant(
-        of: find.byType(FloatingLedgerNavBar),
+        of: find.byType(MorphFloatingNavBar),
         matching: find.byType(BackdropFilter),
       ),
       findsNothing,

@@ -304,6 +304,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('历史早餐'), findsNothing);
 
+    // Dismiss transient save snackbar before scrolling/tapping the bottom-most group header
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
     await tester.dragUntilVisible(
       find.text(pastGroupLabel),
       find.byType(CustomScrollView),

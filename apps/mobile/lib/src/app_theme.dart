@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoPageTransitionsBuilder, CupertinoThemeData;
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphNavThemeData, MorphUiStyle;
 
 const String kUiStyleMaterial = 'material';
 const String kUiStyleCupertino = 'cupertino';
@@ -100,6 +101,7 @@ ThemeData buildLedgerTheme({
       ),
       extensions: const <ThemeExtension<dynamic>>[
         LedgerUiStyleTheme(uiStyle: kUiStyleMaterial),
+        MorphNavThemeData(style: MorphUiStyle.material),
       ],
     );
   }
@@ -240,6 +242,7 @@ ThemeData buildLedgerTheme({
     ),
     extensions: const <ThemeExtension<dynamic>>[
       LedgerUiStyleTheme(uiStyle: kUiStyleCupertino),
+      MorphNavThemeData(style: MorphUiStyle.cupertino),
     ],
   );
 }

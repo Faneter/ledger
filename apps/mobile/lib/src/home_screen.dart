@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart';
 
 import 'budgets_tab.dart';
 import 'ledger_engine.dart';
@@ -8,7 +9,6 @@ import 'quick_record_sheet.dart';
 import 'settings_page.dart';
 import 'timeline_tab.dart';
 import 'ui_helpers.dart';
-import 'widgets/floating_nav_bar.dart';
 import 'widgets/month_picker_dialog.dart';
 
 class LedgerHomeScreen extends StatefulWidget {
@@ -32,19 +32,19 @@ class LedgerHomeScreen extends StatefulWidget {
 }
 
 class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
-  static const List<FloatingNavDestination> _navDestinations =
-      <FloatingNavDestination>[
-    FloatingNavDestination(
+  static const List<MorphNavDestination> _navDestinations =
+      <MorphNavDestination>[
+    MorphNavDestination(
       icon: Icons.today_outlined,
       selectedIcon: Icons.today,
       label: '今日看板',
     ),
-    FloatingNavDestination(
+    MorphNavDestination(
       icon: Icons.receipt_long_outlined,
       selectedIcon: Icons.receipt_long,
       label: '流水与周期',
     ),
-    FloatingNavDestination(
+    MorphNavDestination(
       icon: Icons.pie_chart_outline,
       selectedIcon: Icons.pie_chart,
       label: '预算与专项',
@@ -248,45 +248,42 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
   static void _noopEngineChanged() {}
 
   Widget _buildTabBody(FlutterLedgerEngine engine) {
-    return IndexedStack(
+    return MorphLazyIndexedStack(
       index: _tabIndex,
-      children: <Widget>[
-        _VisibilityGatedTab(
-          listenable: _engineNotifier,
-          isVisible: _tabIndex == 0,
-          builder: (context) => OverviewTab(
-            engine: engine,
-            selectedMonth: _selectedMonth,
-            onSettleFx: _showSettleFxDialog,
-            onPullSync: _pullSync,
-            onEngineChanged: _noopEngineChanged,
-          ),
-        ),
-        _VisibilityGatedTab(
-          listenable: _engineNotifier,
-          isVisible: _tabIndex == 1,
-          builder: (context) => TimelineAndRecurringTab(
-            engine: engine,
-            selectedMonth: _selectedMonth,
-            onSettleFx: _showSettleFxDialog,
-            onPullSync: _pullSync,
-            onEngineChanged: _noopEngineChanged,
-            externalProjectFilter: _projectFilterTagId,
-            externalFilterNonce: _projectFilterNonce,
-          ),
-        ),
-        _VisibilityGatedTab(
-          listenable: _engineNotifier,
-          isVisible: _tabIndex == 2,
-          builder: (context) => BudgetsTab(
-            engine: engine,
-            selectedMonth: _selectedMonth,
-            onPullSync: _pullSync,
-            onEngineChanged: _noopEngineChanged,
-            onFilterByProject: _jumpToProjectTimeline,
-          ),
-        ),
-      ],
+      itemCount: 3,
+      rebuildListenable: _engineNotifier,
+      gateHiddenRebuilds: true,
+      itemBuilder: (context, index) {
+        switch (index) {
+          case 0:
+            return OverviewTab(
+              engine: engine,
+              selectedMonth: _selectedMonth,
+              onSettleFx: _showSettleFxDialog,
+              onPullSync: _pullSync,
+              onEngineChanged: _noopEngineChanged,
+            );
+          case 1:
+            return TimelineAndRecurringTab(
+              engine: engine,
+              selectedMonth: _selectedMonth,
+              onSettleFx: _showSettleFxDialog,
+              onPullSync: _pullSync,
+              onEngineChanged: _noopEngineChanged,
+              externalProjectFilter: _projectFilterTagId,
+              externalFilterNonce: _projectFilterNonce,
+            );
+          case 2:
+          default:
+            return BudgetsTab(
+              engine: engine,
+              selectedMonth: _selectedMonth,
+              onPullSync: _pullSync,
+              onEngineChanged: _noopEngineChanged,
+              onFilterByProject: _jumpToProjectTimeline,
+            );
+        }
+      },
     );
   }
 
@@ -295,8 +292,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     final engine = widget.engine;
     final cs = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      extendBody: true,
+    return AdaptiveMorphNavScaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
         centerTitle: false,
@@ -354,71 +350,15 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
         ],
       ),
       body: _buildTabBody(engine),
-      bottomNavigationBar: FloatingLedgerNavBar(
-        selectedIndex: _tabIndex,
-        destinations: _navDestinations,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        onActionPressed: () => _openQuickRecordSheet(),
-        actionTooltip: '记一笔',
+      destinations: _navDestinations,
+      selectedIndex: _tabIndex,
+      onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+      action: MorphNavAction(
+        icon: Icons.add,
+        tooltip: '记一笔',
+        prominence: MorphNavActionProminence.primary,
+        onPressed: () => _openQuickRecordSheet(),
       ),
     );
-  }
-}
-
-class _VisibilityGatedTab extends StatefulWidget {
-  const _VisibilityGatedTab({
-    required this.listenable,
-    required this.isVisible,
-    required this.builder,
-  });
-
-  final Listenable listenable;
-  final bool isVisible;
-  final WidgetBuilder builder;
-
-  @override
-  State<_VisibilityGatedTab> createState() => _VisibilityGatedTabState();
-}
-
-class _VisibilityGatedTabState extends State<_VisibilityGatedTab> {
-  bool _dirty = false;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.listenable.addListener(_handleChange);
-  }
-
-  @override
-  void didUpdateWidget(covariant _VisibilityGatedTab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.listenable != widget.listenable) {
-      oldWidget.listenable.removeListener(_handleChange);
-      widget.listenable.addListener(_handleChange);
-    }
-    if (!oldWidget.isVisible && widget.isVisible && _dirty) {
-      _dirty = false;
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.listenable.removeListener(_handleChange);
-    super.dispose();
-  }
-
-  void _handleChange() {
-    if (!mounted) return;
-    if (widget.isVisible) {
-      _dirty = false;
-      setState(() {});
-    } else {
-      _dirty = true;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return widget.builder(context);
   }
 }

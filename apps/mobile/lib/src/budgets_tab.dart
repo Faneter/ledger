@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphNavScope;
 
 import 'ledger_engine.dart';
 import 'overview/pool_editor_dialog.dart';
@@ -6,7 +7,6 @@ import 'overview/pool_water_card.dart';
 import 'overview/projects_section.dart';
 import 'ui_helpers.dart';
 import 'widgets/common_ui.dart';
-import 'widgets/floating_nav_bar.dart';
 
 /// Dedicated NavigationBar tab pairing Monthly Budget Pools and Detached Project Budgets.
 class BudgetsTab extends StatefulWidget {
@@ -139,7 +139,7 @@ class _BudgetsTabState extends State<BudgetsTab> {
                       16,
                       4,
                       16,
-                      FloatingLedgerNavBar.listBottomPadding(context),
+                      MorphNavScope.bottomPaddingOf(context, extra: 24),
                     ),
                     children: <Widget>[
                       LedgerSectionHeader(
@@ -182,7 +182,7 @@ class _BudgetsTabState extends State<BudgetsTab> {
                       16,
                       4,
                       16,
-                      FloatingLedgerNavBar.listBottomPadding(context),
+                      MorphNavScope.bottomPaddingOf(context, extra: 24),
                     ),
                     children: <Widget>[
                       ProjectsSection(
