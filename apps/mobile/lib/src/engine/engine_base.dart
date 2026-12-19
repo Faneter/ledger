@@ -96,6 +96,9 @@ abstract class _LedgerEngineBase {
     return 'compact';
   }
 
+  String get cupertinoGlassEffectPreference =>
+      settings['cupertino_glass_effect'] == 'blur' ? 'blur' : 'shader';
+
   void addListener(void Function() listener) {
     _listeners.add(listener);
   }
@@ -172,6 +175,7 @@ abstract class _LedgerEngineBase {
     final prevUseMonet = settings['use_monet_color'];
     final prevUiStyle = settings['ui_style'];
     final prevNavScrollBehavior = settings['nav_scroll_behavior'];
+    final prevGlassEffect = settings['cupertino_glass_effect'];
     budgetPools = <Map<String, dynamic>>[];
     monthlyBudgets = <Map<String, dynamic>>[];
     categories = <Map<String, dynamic>>[];
@@ -204,6 +208,9 @@ abstract class _LedgerEngineBase {
           preserveAppearance && prevNavScrollBehavior != null
               ? prevNavScrollBehavior
               : 'compact',
+      'cupertino_glass_effect': preserveAppearance && prevGlassEffect != null
+          ? prevGlassEffect
+          : 'shader',
     };
     _txSeq = 0;
     _itemSeq = 0;

@@ -2,7 +2,11 @@ import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoPageTransitionsBuilder, CupertinoThemeData;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphNavScrollBehavior, MorphNavThemeData, MorphUiStyle;
+    show
+        MorphGlassEffect,
+        MorphNavScrollBehavior,
+        MorphNavThemeData,
+        MorphUiStyle;
 
 const String kUiStyleMaterial = 'material';
 const String kUiStyleCupertino = 'cupertino';
@@ -10,6 +14,9 @@ const String kUiStyleCupertino = 'cupertino';
 const String kNavScrollNone = 'none';
 const String kNavScrollCompact = 'compact';
 const String kNavScrollHide = 'hide';
+
+const String kGlassEffectShader = 'shader';
+const String kGlassEffectBlur = 'blur';
 
 const Color kMaterialDefaultSeedColor = Color(0xFF0F766E);
 const Color kCupertinoLightAccentColor = Color(0xFF007AFF);
@@ -86,12 +93,19 @@ MorphNavScrollBehavior resolveNavScrollBehavior(String preference) {
   }
 }
 
+MorphGlassEffect resolveGlassEffect(String preference) {
+  return preference == kGlassEffectBlur
+      ? MorphGlassEffect.blur
+      : MorphGlassEffect.shader;
+}
+
 ThemeData buildLedgerTheme({
   required Brightness brightness,
   required String uiStyle,
   required bool useMonet,
   required int? monetSeedArgb,
   String navScrollBehavior = kNavScrollCompact,
+  String cupertinoGlassEffect = kGlassEffectShader,
 }) {
   final resolvedScrollBehavior = resolveNavScrollBehavior(navScrollBehavior);
   final seedColor = resolveThemeSeedColor(
@@ -267,6 +281,7 @@ ThemeData buildLedgerTheme({
       const LedgerUiStyleTheme(uiStyle: kUiStyleCupertino),
       MorphNavThemeData(
         style: MorphUiStyle.cupertino,
+        glassEffect: resolveGlassEffect(cupertinoGlassEffect),
         useSuperellipse: true,
         scrollBehavior: resolvedScrollBehavior,
       ),

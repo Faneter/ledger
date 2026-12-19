@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphLiquidGlassShader;
 
 import 'src/app_theme.dart';
 import 'src/home_screen.dart';
@@ -40,6 +41,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
   bool _lastUseMonet = true;
   String _lastUiStyle = kUiStyleMaterial;
   String _lastNavScrollBehavior = kNavScrollCompact;
+  String _lastGlassEffect = kGlassEffectShader;
   String? _cachedThemeKey;
   ThemeData? _cachedLightTheme;
   ThemeData? _cachedDarkTheme;
@@ -56,6 +58,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
       _initOwnedEngineSync();
     }
     _syncAppearanceSnapshot();
+    _maybePrewarmLiquidGlassShader();
     _attachEngineNotifier(_activeEngine);
   }
 
@@ -70,6 +73,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
           MobilePlatformBridge.getMonetSeedColorSync();
     }
     _syncAppearanceSnapshot();
+    _maybePrewarmLiquidGlassShader();
   }
 
   void _initOwnedEngineSync() {
@@ -91,6 +95,15 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     _lastUiStyle = engine?.uiStylePreference ?? kUiStyleMaterial;
     _lastNavScrollBehavior =
         engine?.navScrollBehaviorPreference ?? kNavScrollCompact;
+    _lastGlassEffect =
+        engine?.cupertinoGlassEffectPreference ?? kGlassEffectShader;
+  }
+
+  void _maybePrewarmLiquidGlassShader() {
+    if (_lastUiStyle == kUiStyleCupertino &&
+        _lastGlassEffect == kGlassEffectShader) {
+      MorphLiquidGlassShader.prewarm();
+    }
   }
 
   void _onEngineChangedForAppearance() {
@@ -100,14 +113,18 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     final nextMonet = engine.useMonetColor;
     final nextUiStyle = engine.uiStylePreference;
     final nextNavScroll = engine.navScrollBehaviorPreference;
+    final nextGlassEffect = engine.cupertinoGlassEffectPreference;
     if (nextTheme != _lastThemePref ||
         nextMonet != _lastUseMonet ||
         nextUiStyle != _lastUiStyle ||
-        nextNavScroll != _lastNavScrollBehavior) {
+        nextNavScroll != _lastNavScrollBehavior ||
+        nextGlassEffect != _lastGlassEffect) {
       _lastThemePref = nextTheme;
       _lastUseMonet = nextMonet;
       _lastUiStyle = nextUiStyle;
       _lastNavScrollBehavior = nextNavScroll;
+      _lastGlassEffect = nextGlassEffect;
+      _maybePrewarmLiquidGlassShader();
       setState(() {});
     }
   }
@@ -170,8 +187,10 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     required bool useMonet,
     required int? monetSeedArgb,
     required String navScrollBehavior,
+    required String cupertinoGlassEffect,
   }) {
-    final key = '$uiStyle|$useMonet|$monetSeedArgb|$navScrollBehavior';
+    final key =
+        '$uiStyle|$useMonet|$monetSeedArgb|$navScrollBehavior|$cupertinoGlassEffect';
     if (_cachedThemeKey == key &&
         _cachedLightTheme != null &&
         _cachedDarkTheme != null) {
@@ -184,6 +203,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
       useMonet: useMonet,
       monetSeedArgb: monetSeedArgb,
       navScrollBehavior: navScrollBehavior,
+      cupertinoGlassEffect: cupertinoGlassEffect,
     );
     _cachedDarkTheme = buildLedgerTheme(
       brightness: Brightness.dark,
@@ -191,6 +211,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
       useMonet: useMonet,
       monetSeedArgb: monetSeedArgb,
       navScrollBehavior: navScrollBehavior,
+      cupertinoGlassEffect: cupertinoGlassEffect,
     );
   }
 
@@ -201,12 +222,15 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     final useMonet = engine?.useMonetColor ?? true;
     final navScrollBehavior =
         engine?.navScrollBehaviorPreference ?? kNavScrollCompact;
+    final cupertinoGlassEffect =
+        engine?.cupertinoGlassEffectPreference ?? kGlassEffectShader;
     final effectiveMonet = widget.monetSeedArgb ?? _monetSeedArgb;
     _ensureCachedThemes(
       uiStyle: uiStyle,
       useMonet: useMonet,
       monetSeedArgb: effectiveMonet,
       navScrollBehavior: navScrollBehavior,
+      cupertinoGlassEffect: cupertinoGlassEffect,
     );
     final themeMode = _resolveThemeMode();
 
@@ -234,6 +258,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
               monetSeedArgb: widget.monetSeedArgb ?? _monetSeedArgb,
               onAppearanceChanged: () {
                 _syncAppearanceSnapshot();
+                _maybePrewarmLiquidGlassShader();
                 if (mounted) setState(() {});
               },
               onPickBackupFile: widget.onPickBackupFile,

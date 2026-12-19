@@ -26,6 +26,7 @@ class AppearanceSettingsSection extends StatelessWidget {
     final currentThemePref = engine.themeModePreference;
     final currentUiStyle = engine.uiStylePreference;
     final currentNavScroll = engine.navScrollBehaviorPreference;
+    final currentGlassEffect = engine.cupertinoGlassEffectPreference;
     final isCupertino = currentUiStyle == kUiStyleCupertino;
     final useMonet = engine.useMonetColor;
     final monetAvailable = monetSeedArgb != null;
@@ -114,6 +115,40 @@ class AppearanceSettingsSection extends StatelessWidget {
                     onAppearanceChanged();
                   },
                 ),
+                if (isCupertino) ...<Widget>[
+                  const SizedBox(height: 14),
+                  Text(
+                    '液态玻璃质感',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  AdaptiveSegmentedControl<String>(
+                    showSelectedIcon: false,
+                    iconSize: 17,
+                    options: const <LedgerSegmentOption<String>>[
+                      LedgerSegmentOption<String>(
+                        value: kGlassEffectShader,
+                        icon: Icons.auto_awesome_outlined,
+                        label: '光学折射',
+                      ),
+                      LedgerSegmentOption<String>(
+                        value: kGlassEffectBlur,
+                        icon: Icons.blur_on_outlined,
+                        label: '高斯模糊',
+                      ),
+                    ],
+                    selectedValue: currentGlassEffect,
+                    onChanged: (effect) {
+                      engine.updateAppearanceSettings(
+                        cupertinoGlassEffect: effect,
+                      );
+                      onLocalChanged();
+                      onAppearanceChanged();
+                    },
+                  ),
+                ],
                 const SizedBox(height: 14),
                 Text(
                   '导航栏滚动',

@@ -209,6 +209,7 @@ void main() {
   testWidgets(
       'SettingsPage switches between Material and Cupertino UI styles, preserves Monet accent, falls back to iOS blue, and persists ui_style',
       (WidgetTester tester) async {
+    addTearDown(MorphLiquidGlassShader.debugReset);
     await setPhoneViewport(tester);
     final tempDir =
         Directory.systemTemp.createTempSync('geek_ledger_ui_style_');
@@ -245,6 +246,7 @@ void main() {
     // 1. Default style is Material with AdaptiveMorphNavScaffold & MorphFloatingNavBar (no blur)
     expect(engine.uiStylePreference, kUiStyleMaterial);
     expect(engine.navScrollBehaviorPreference, kNavScrollCompact);
+    expect(engine.cupertinoGlassEffectPreference, kGlassEffectShader);
     expect(find.byType(AdaptiveMorphNavScaffold), findsOneWidget);
     expect(find.byType(MorphFloatingNavBar), findsOneWidget);
     expect(
@@ -281,6 +283,7 @@ void main() {
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     expect(find.text('设计风格'), findsOneWidget);
+    expect(find.text('液态玻璃质感'), findsNothing);
     expect(find.text('导航栏滚动'), findsOneWidget);
     expect(find.byType(SegmentedButton<String>), findsNWidgets(3));
 
@@ -288,6 +291,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(engine.uiStylePreference, kUiStyleCupertino);
+    expect(find.text('液态玻璃质感'), findsOneWidget);
     appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(appWidget.theme!.platform, TargetPlatform.iOS);
     expect(appWidget.theme!.splashFactory, NoSplash.splashFactory);
@@ -300,8 +304,30 @@ void main() {
       MorphUiStyle.cupertino,
     );
     expect(
+      appWidget.theme!.extension<MorphNavThemeData>()?.glassEffect,
+      MorphGlassEffect.shader,
+    );
+    expect(
       find.byType(CupertinoSlidingSegmentedControl<String>),
-      findsNWidgets(3),
+      findsNWidgets(4),
+    );
+    // Switch 液态玻璃质感 to 高斯模糊 and back to 光学折射, verifying live updates
+    await tester.tap(find.text('高斯模糊'));
+    await tester.pumpAndSettle();
+    expect(engine.cupertinoGlassEffectPreference, kGlassEffectBlur);
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(
+      appWidget.theme!.extension<MorphNavThemeData>()?.glassEffect,
+      MorphGlassEffect.blur,
+    );
+
+    await tester.tap(find.text('光学折射'));
+    await tester.pumpAndSettle();
+    expect(engine.cupertinoGlassEffectPreference, kGlassEffectShader);
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(
+      appWidget.theme!.extension<MorphNavThemeData>()?.glassEffect,
+      MorphGlassEffect.shader,
     );
     // Switch 导航栏滚动 to 隐藏 and then 常驻, verifying live theme extension updates
     await tester.tap(find.text('隐藏'));
@@ -380,7 +406,16 @@ void main() {
     await tester.tapAt(const Offset(180, 40));
     await tester.pumpAndSettle();
 
-    // 4. Persistence & resetToCleanState behavior
+    // 4. Persistence & resetToCleanState behavior (verify shader asset compiles cleanly too)
+    final program = await tester.runAsync(MorphLiquidGlassShader.prewarm);
+    expect(program, isNotNull);
+    expect(MorphLiquidGlassShader.isLoaded, isTrue);
+
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('高斯模糊'));
+    await tester.pumpAndSettle();
+
     await tester.pumpAndSettle(const Duration(milliseconds: 150));
     await tester.runAsync(() async {
       await engine.flushPendingSaves();
@@ -388,20 +423,22 @@ void main() {
     final reloaded = FlutterLedgerEngine(storageFilePath: statePath);
     expect(reloaded.uiStylePreference, kUiStyleCupertino);
     expect(reloaded.navScrollBehaviorPreference, kNavScrollNone);
+    expect(reloaded.cupertinoGlassEffectPreference, kGlassEffectBlur);
 
     reloaded.resetToCleanState(preserveAppearance: true);
     expect(reloaded.uiStylePreference, kUiStyleCupertino);
     expect(reloaded.navScrollBehaviorPreference, kNavScrollNone);
+    expect(reloaded.cupertinoGlassEffectPreference, kGlassEffectBlur);
     reloaded.resetToCleanState(preserveAppearance: false);
     expect(reloaded.uiStylePreference, kUiStyleMaterial);
     expect(reloaded.navScrollBehaviorPreference, kNavScrollCompact);
+    expect(reloaded.cupertinoGlassEffectPreference, kGlassEffectShader);
 
     // 5. Switch back to Material and verify tonal MorphFloatingNavBar (no blur) + SegmentedButton return
-    await tester.tap(find.byTooltip('设置'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Material'));
     await tester.pumpAndSettle();
     expect(engine.uiStylePreference, kUiStyleMaterial);
+    expect(find.text('液态玻璃质感'), findsNothing);
     appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(
       appWidget.theme!.extension<MorphNavThemeData>()?.style,
