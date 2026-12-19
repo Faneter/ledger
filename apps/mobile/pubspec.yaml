@@ -12,7 +12,10 @@ dependencies:
     sdk: flutter
   jni: ^1.1.2
   material_ui: ^1.11.0
-  morph_ui: ^0.1.1
+  morph_ui:
+    git:
+      url: https://github.com/Faneter/morph_ui.git
+      ref: v0.1.2
 
 dev_dependencies:
   ffigen: ^23.0.0
