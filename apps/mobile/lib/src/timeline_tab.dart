@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
+        MorphCollapsibleChevronPosition,
         MorphCollapsibleHeader,
         MorphEmptyState,
         MorphNavScope,
@@ -610,9 +611,9 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                       entry.monthKey == widget.selectedMonth;
                   final isMonthExpanded =
                       _isMonthExpanded(entry.monthKey, hasActiveFilter);
-                  final summaryText = formatMonthGroupSummary(
-                    monthKey: entry.monthKey,
-                    txCount: entry.txCount,
+                  final monthTitle =
+                      '${formatMonthGroupLabel(entry.monthKey)} · ${entry.txCount} 笔';
+                  final monthSummary = formatMonthGroupMetrics(
                     expenseCents: entry.expenseCents,
                     incomeCents: entry.incomeCents,
                     discountCents: entry.discountCents,
@@ -621,37 +622,17 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                     padding: EdgeInsets.fromLTRB(0, index == 0 ? 0 : 10, 0, 6),
                     child: MorphCollapsibleHeader(
                       key: ValueKey<String>('month_group_${entry.monthKey}'),
+                      title: monthTitle,
+                      summary: monthSummary,
                       expanded: isMonthExpanded,
                       highlighted: isSelectedMonth,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 9,
-                      ),
-                      borderRadius: BorderRadius.circular(12),
+                      chevronPosition: MorphCollapsibleChevronPosition.trailing,
                       onToggle: () {
                         setState(() {
                           _monthGroupExpanded[entry.monthKey] =
                               !isMonthExpanded;
                         });
                       },
-                      header: Align(
-                        alignment: Alignment.centerLeft,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            summaryText,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: cs.onSurface,
-                              fontFeatures: tabularFigures,
-                            ),
-                          ),
-                        ),
-                      ),
                       badge: entry.pendingHoldCount > 0
                           ? LedgerBadge(
                               key: ValueKey<String>(
@@ -687,11 +668,6 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                       showSurface: false,
                       dense: true,
                       expanded: isExpanded,
-                      borderRadius: BorderRadius.circular(10),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 2,
-                        vertical: 4,
-                      ),
                       onToggle: () {
                         setState(() {
                           _dateGroupExpanded[entry.dateStr] = !isExpanded;
@@ -816,6 +792,26 @@ String formatMonthGroupLabel(String monthKey) {
   return monthKey;
 }
 
+String formatMonthGroupMetrics({
+  required int expenseCents,
+  required int incomeCents,
+  required int discountCents,
+}) {
+  final buf = StringBuffer();
+  if (expenseCents == 0 && incomeCents > 0) {
+    buf.write('收入 +¥${(incomeCents / 100).toStringAsFixed(2)}');
+  } else {
+    buf.write('支出 ¥${(expenseCents / 100).toStringAsFixed(2)}');
+    if (incomeCents > 0) {
+      buf.write(' · 收入 +¥${(incomeCents / 100).toStringAsFixed(2)}');
+    }
+  }
+  if (discountCents > 0) {
+    buf.write(' · 省 ¥${(discountCents / 100).toStringAsFixed(2)}');
+  }
+  return buf.toString();
+}
+
 String formatMonthGroupSummary({
   required String monthKey,
   required int txCount,
@@ -823,17 +819,12 @@ String formatMonthGroupSummary({
   required int incomeCents,
   required int discountCents,
 }) {
-  final buf = StringBuffer(formatMonthGroupLabel(monthKey))
-    ..write(' · $txCount 笔');
-  if (expenseCents == 0 && incomeCents > 0) {
-    buf.write(' · 收 +¥${(incomeCents / 100).toStringAsFixed(2)}');
-  } else {
-    buf.write(' · 支 ¥${(expenseCents / 100).toStringAsFixed(2)}');
-  }
-  if (discountCents > 0) {
-    buf.write(' · 省 ¥${(discountCents / 100).toStringAsFixed(2)}');
-  }
-  return buf.toString();
+  final metrics = formatMonthGroupMetrics(
+    expenseCents: expenseCents,
+    incomeCents: incomeCents,
+    discountCents: discountCents,
+  );
+  return '${formatMonthGroupLabel(monthKey)} · $txCount 笔 · $metrics';
 }
 
 String _formatDateGroupLabel(String dateStr) {

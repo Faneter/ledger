@@ -5,7 +5,11 @@ import 'package:geek_ledger_mobile/src/ledger_engine.dart';
 import 'package:geek_ledger_mobile/src/timeline/transaction_card.dart';
 import 'package:geek_ledger_mobile/src/timeline_tab.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphCollapsibleHeader;
+import 'package:morph_ui/morph_ui.dart'
+    show
+        MorphCollapsibleCard,
+        MorphCollapsibleChevronPosition,
+        MorphCollapsibleHeader;
 
 import 'test_helpers.dart';
 
@@ -74,7 +78,12 @@ void main() {
       countWidget.style?.fontFeatures,
       contains(const FontFeature.tabularFigures()),
     );
-    final line1Finder = find.text('支出 ¥120.50 · 收入 +¥300.00');
+    final summaryBarFinder =
+        find.byKey(const ValueKey<String>('timeline_summary_bar'));
+    final line1Finder = find.descendant(
+      of: summaryBarFinder,
+      matching: find.text('支出 ¥120.50 · 收入 +¥300.00'),
+    );
     expect(line1Finder, findsOneWidget);
     final line1Widget = tester.widget<Text>(line1Finder);
     expect(
@@ -88,10 +97,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    final summaryRect =
-        tester.getRect(find.byKey(const ValueKey<String>('timeline_summary_bar')));
+    final summaryRect = tester.getRect(summaryBarFinder);
     final countFinder = find.text('3 笔');
-    final line1AfterFinder = find.text('支出 ¥1761.16 · 收入 +¥300.00');
+    final line1AfterFinder = find.descendant(
+      of: summaryBarFinder,
+      matching: find.text('支出 ¥1761.16 · 收入 +¥300.00'),
+    );
     final savedBadgeFinder =
         find.byKey(const ValueKey<String>('timeline_summary_saved_badge'));
     final savedTextFinder = find.descendant(
@@ -223,6 +234,12 @@ void main() {
         tester.widget<MorphCollapsibleHeader>(prev1MonthFinder);
     expect(prev1HeaderInitial.expanded, isFalse);
     expect(prev1HeaderInitial.highlighted, isFalse);
+    expect(prev1HeaderInitial.title, contains(formatMonthGroupLabel(prevYm1)));
+    expect(prev1HeaderInitial.summary, isNotNull);
+    expect(
+      prev1HeaderInitial.chevronPosition,
+      MorphCollapsibleChevronPosition.trailing,
+    );
     expect(find.text(prev1DateHeader), findsNothing);
     expect(find.text('上月外币冻结单'), findsNothing);
     expect(find.text('前月历史_0'), findsNothing);
@@ -354,15 +371,13 @@ void main() {
       of: find.text('限定咖啡体验店'),
       matching: find.byType(TransactionCard),
     );
-    final cardWidget = tester.widget<Card>(
+    final cardWidget = tester.widget<MorphCollapsibleCard>(
       find.descendant(
         of: matchedCardFinder,
-        matching: find.byType(Card),
+        matching: find.byType(MorphCollapsibleCard),
       ),
     );
-    expect(cardWidget.shape, isA<RoundedRectangleBorder>());
-    final shape = cardWidget.shape! as RoundedRectangleBorder;
-    expect(shape.side, isNot(BorderSide.none));
+    expect(cardWidget.highlighted, isTrue);
 
     final titleWidget = tester.widget<Text>(find.text('限定咖啡体验店'));
     expect(_hasHighlightedSpan(titleWidget), isTrue);
@@ -373,16 +388,16 @@ void main() {
 
     expect(find.text('限定咖啡体验店'), findsNothing);
     expect(find.text('普通面馆'), findsOneWidget);
-    final normalCardWidget = tester.widget<Card>(
+    final normalCardWidget = tester.widget<MorphCollapsibleCard>(
       find.descendant(
         of: find.ancestor(
           of: find.text('普通面馆'),
           matching: find.byType(TransactionCard),
         ),
-        matching: find.byType(Card),
+        matching: find.byType(MorphCollapsibleCard),
       ),
     );
-    expect(normalCardWidget.shape, isNull);
+    expect(normalCardWidget.highlighted, isFalse);
   });
 
   testWidgets(
@@ -442,5 +457,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('苹果风格上月书店'), findsOneWidget);
+    expect(find.byType(MorphCollapsibleCard), findsWidgets);
+
+    await tester.tap(find.text('苹果风格上月书店'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('编辑主账单'), findsOneWidget);
   });
 }

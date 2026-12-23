@@ -1,4 +1,11 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show
+        MorphCollapsibleCard,
+        MorphPill,
+        MorphPillSize,
+        MorphPillTone,
+        MorphThemeData;
 
 import '../ledger_engine.dart';
 import '../ui_helpers.dart';
@@ -76,6 +83,8 @@ class TransactionCard extends StatelessWidget {
         rawText.isNotEmpty &&
         rawText.toLowerCase().contains(kwLower);
 
+    final cardRadius = MorphThemeData.of(context).cardRadius;
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Dismissible(
@@ -86,30 +95,20 @@ class TransactionCard extends StatelessWidget {
           padding: const EdgeInsets.only(right: 20),
           decoration: BoxDecoration(
             color: cs.errorContainer,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(cardRadius),
           ),
           child: Icon(Icons.delete_outline, color: cs.onErrorContainer),
         ),
         onDismissed: (_) => onDelete(),
-        child: Card(
-          margin: EdgeInsets.zero,
-          shape: hasHighlight
-              ? RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(
-                    color: cs.primary.withValues(alpha: 0.6),
-                    width: 1.2,
-                  ),
-                )
-              : null,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: onToggleExpand,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
+        child: MorphCollapsibleCard(
+          expanded: isExpanded,
+          onToggle: onToggleExpand,
+          highlighted: hasHighlight,
+          headerPadding: const EdgeInsets.all(14),
+          bodyPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          header: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
                   LayoutBuilder(
                     builder: (context, rowConstraints) => Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -289,39 +288,39 @@ class TransactionCard extends StatelessWidget {
                     ),
                   ],
 
-                  // In-place Expanded Split Details Drawer
-                  if (isExpanded) ...<Widget>[
-                    const Divider(height: 20),
-                    if (h['raw_input_text'] != null &&
-                        h['raw_input_text'] != h['merchant_or_note']) ...<Widget>[
-                      _HighlightedText(
-                        text: '❯_ ${h['raw_input_text']}',
-                        keyword: kw,
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                    for (var i = 0; i < items.length; i++)
-                      _buildExpandedChildRow(context, i, items[i], kw),
-                    const SizedBox(height: 6),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: <Widget>[
-                        TextButton.icon(
-                          onPressed: onEdit,
-                          icon: const Icon(Icons.edit_outlined, size: 16),
-                          label: const Text('编辑主账单'),
-                        ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              const Divider(height: 16),
+              if (h['raw_input_text'] != null &&
+                  h['raw_input_text'] != h['merchant_or_note']) ...<Widget>[
+                _HighlightedText(
+                  text: '❯_ ${h['raw_input_text']}',
+                  keyword: kw,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 11,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              for (var i = 0; i < items.length; i++)
+                _buildExpandedChildRow(context, i, items[i], kw),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: <Widget>[
+                  TextButton.icon(
+                    onPressed: onEdit,
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    label: const Text('编辑主账单'),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -376,24 +375,12 @@ class TransactionCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          InkWell(
-            borderRadius: BorderRadius.circular(999),
+          MorphPill(
+            label: '$label ▾',
+            tone: MorphPillTone.primary,
+            size: MorphPillSize.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             onTap: () => onRebindItem(index, it),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: cs.primaryContainer,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                '$label ▾',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: cs.onPrimaryContainer,
-                ),
-              ),
-            ),
           ),
         ],
       ),
