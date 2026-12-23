@@ -1,7 +1,7 @@
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphOptionItem, showMorphOptionSheet;
+    show MorphOptionItem, MorphToastTone, showMorphOptionSheet, showMorphToast;
 
 import 'ledger_engine.dart';
 
@@ -153,33 +153,27 @@ Future<Map<String, String?>?> showTargetPickerSheet(
   };
 }
 
-/// Shows snackbar safely on the nearest [ScaffoldMessenger].
+/// Shows a floating [MorphToast] safely on the nearest [Overlay], lifting
+/// automatically above bottom chrome via [MorphChromeInsetsScope].
 void showLedgerSnackBar(
   BuildContext context,
   String message, {
   bool isError = false,
+  MorphToastTone? tone,
   String? actionLabel,
   VoidCallback? onAction,
   Duration duration = const Duration(seconds: 3),
 }) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-  messenger
-    ..clearSnackBars()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(message),
-        duration: duration,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
-        action: (actionLabel != null && onAction != null)
-            ? SnackBarAction(label: actionLabel, onPressed: onAction)
-            : null,
-      ),
-    );
+  final resolvedTone =
+      tone ?? (isError ? MorphToastTone.error : MorphToastTone.neutral);
+  showMorphToast(
+    context,
+    message: message,
+    tone: resolvedTone,
+    actionLabel: actionLabel,
+    onAction: onAction,
+    duration: duration,
+  );
 }
 
 /// Bridges pure-Dart [FlutterLedgerEngine] observer callbacks into a Flutter [ChangeNotifier]

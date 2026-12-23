@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphGroupedSection, MorphListTile;
+    show MorphAppBar, MorphGroupedSection, MorphListTile;
 
 import 'ledger_engine.dart';
 import 'platform_backup.dart';
@@ -279,8 +279,9 @@ class _SettingsPageState extends State<SettingsPage> {
     final engine = widget.engine;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('设置'),
+      appBar: const MorphAppBar(
+        scrolledUnderGlass: true,
+        title: Text('设置'),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),

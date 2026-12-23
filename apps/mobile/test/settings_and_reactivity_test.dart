@@ -763,4 +763,66 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+      'P4 MorphAppBar, MorphAppBarTitleButton, and MorphToast work across Material and Cupertino styles (morph_ui v0.6.0)',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    final engine = FlutterLedgerEngine();
+    engine.updateAppearanceSettings(uiStyle: kUiStyleCupertino);
+    engine.upsertBudgetPool(
+      id: 'POOL_DAILY',
+      name: '高频饮食池',
+      poolType: 'DAILY',
+      isMonthlyBudget: true,
+    );
+
+    await tester.pumpWidget(GeekLedgerApp(engine: engine));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MorphAppBar), findsOneWidget);
+    final titleBtnFinder = find.byType(MorphAppBarTitleButton);
+    expect(titleBtnFinder, findsOneWidget);
+    expect(
+      tester.widget<MorphAppBarTitleButton>(titleBtnFinder).useGlass,
+      isTrue,
+    );
+
+    // Tapping MorphAppBarTitleButton opens MonthPickerDialog
+    await tester.tap(titleBtnFinder);
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphAlertDialog), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // Quick-record triggers MorphToast floating above MorphFloatingNavBar
+    await tester.tap(find.byTooltip('记一笔'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '奶茶 15');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('立即入账'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final toastFinder = find.byType(MorphToast);
+    expect(toastFinder, findsOneWidget);
+    final toastRect = tester.getRect(toastFinder);
+    final navRect = tester.getRect(find.byType(MorphFloatingNavBar));
+    expect(toastRect.bottom, lessThanOrEqualTo(navRect.top));
+
+    MorphToast.dismissActive();
+    await tester.pumpAndSettle();
+
+    // SettingsPage uses MorphAppBar with Cupertino back chevron
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MorphAppBar), findsOneWidget);
+    expect(find.byIcon(Icons.chevron_left_rounded), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.chevron_left_rounded));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MorphAppBarTitleButton), findsOneWidget);
+  });
 }

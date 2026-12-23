@@ -40,6 +40,9 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
   final ScrollController _overviewScrollCtrl = ScrollController();
   final ValueNotifier<int> _timelineReselectSignal = ValueNotifier<int>(0);
   final ValueNotifier<int> _budgetsReselectSignal = ValueNotifier<int>(0);
+  final GlobalKey _scaffoldBodyKey = GlobalKey();
+
+  BuildContext get _toastContext => _scaffoldBodyKey.currentContext ?? context;
 
   List<MorphNavDestination> _buildNavDestinations(
     ColorScheme cs,
@@ -179,8 +182,9 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
       _selectedMonth = (h['tx_date'] as String).substring(0, 7);
     });
     showLedgerSnackBar(
-      context,
+      _toastContext,
       '已记账: ${h['merchant_or_note']} ¥${h['total_net']}',
+      tone: MorphToastTone.success,
     );
   }
 
@@ -213,13 +217,14 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
       _refresh();
       if (mounted) {
         showLedgerSnackBar(
-          context,
+          _toastContext,
           '外币清算完成 · 实付净额 ¥${uh['total_net']}',
+          tone: MorphToastTone.success,
         );
       }
     } catch (e) {
       if (mounted) {
-        showLedgerSnackBar(context, '清算失败: $e', isError: true);
+        showLedgerSnackBar(_toastContext, '清算失败: $e', isError: true);
       }
     }
   }
@@ -232,12 +237,13 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     if (!mounted) return;
     if (res['success'] == true) {
       showLedgerSnackBar(
-        context,
+        _toastContext,
         '云端 HLC 同步完成（推送 ${res['pushedCount']} 条 · 累计 ${res['totalOplogCount']} 条）',
+        tone: MorphToastTone.success,
       );
     } else {
       showLedgerSnackBar(
-        context,
+        _toastContext,
         (res['message'] as String?) ?? '同步未完成',
         isError: res['skipped'] != true,
       );
@@ -356,42 +362,18 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
             engine.getPendingFxTransactions().length +
                 engine.getPendingRecurringRules(_selectedMonth).length;
         return AdaptiveMorphNavScaffold(
-          appBar: AppBar(
+          appBar: MorphAppBar(
             automaticallyImplyLeading: false,
             centerTitle: false,
             titleSpacing: 12,
-            title: InkWell(
-              borderRadius: BorderRadius.circular(999),
+            scrolledUnderGlass: true,
+            title: MorphAppBarTitleButton(
+              icon: Icons.calendar_month_outlined,
+              label: _selectedMonth,
+              tooltip: '切换账单月份',
+              tabularFigures: true,
+              useGlass: true,
               onTap: _openMonthPickerDialog,
-              child: Tooltip(
-                message: '切换账单月份',
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: cs.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      const Icon(Icons.calendar_month_outlined, size: 15),
-                      const SizedBox(width: 5),
-                      Text(
-                        _selectedMonth,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(Icons.arrow_drop_down, size: 16),
-                    ],
-                  ),
-                ),
-              ),
             ),
             actions: <Widget>[
               SyncStatusPill(
@@ -409,7 +391,10 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
               const SizedBox(width: 6),
             ],
           ),
-          body: tabBody!,
+          body: KeyedSubtree(
+            key: _scaffoldBodyKey,
+            child: tabBody!,
+          ),
           destinations: _buildNavDestinations(cs, pendingOverviewCount),
           selectedIndex: _tabIndex,
           onDestinationSelected: (idx) => setState(() => _tabIndex = idx),

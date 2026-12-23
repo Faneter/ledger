@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphLiquidGlassShader;
+import 'package:morph_ui/morph_ui.dart'
+    show MorphAppBar, MorphLiquidGlassShader;
 
 import 'src/app_theme.dart';
 import 'src/home_screen.dart';
@@ -242,7 +243,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
       darkTheme: _cachedDarkTheme,
       home: _initError != null
           ? Scaffold(
-              appBar: AppBar(title: const Text('初始化失败')),
+              appBar: const MorphAppBar(title: Text('初始化失败')),
               body: Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
