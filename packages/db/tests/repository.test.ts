@@ -604,4 +604,468 @@ describe('Stage 4: @ledger/db SQLite Layer & LedgerRepository Integration Tests'
       }
     });
   });
+
+  // --------------------------------------------------------------------------
+  // 测试 6：阶段 1 - Flutter 同步协议对齐、快照压缩恢复、HLC 单调保护与 WAL/v1 迁移
+  // --------------------------------------------------------------------------
+  describe('7. Phase 1 Flutter Sync Alignment & Reliability', () => {
+    it('accepts Flutter-shaped TRANSACTION oplogs without tx_timestamp, with tx_id/item_index and nullable category_id/budget_pool_id', () => {
+      const repo = new LedgerRepository(':memory:', 'server-flutter-test');
+
+      const flutterIncomeOp = {
+        hlc: `${String(Date.now() + 1000).padStart(15, '0')}-0001-mobile-flutter`,
+        node_id: 'mobile-flutter',
+        entity_type: 'TRANSACTION' as const,
+        entity_id: 'tx_mobile_101',
+        op_type: 'UPSERT' as const,
+        created_at: '2026-11-10T08:00:00.000Z',
+        payload_json: JSON.stringify({
+          header: {
+            id: 'tx_mobile_101',
+            tx_date: '2026-11-10',
+            tx_type: 'INCOME',
+            total_gross: '1500.00',
+            platform_discount: '0.00',
+            payment_discount: '0.00',
+            total_net: '1500.00',
+            allocation_mode: 'SINGLE',
+            original_currency: 'CNY',
+            original_amount: null,
+            exchange_rate: '1.000000',
+            settlement_status: 'SETTLED',
+            hold_amount_cny: '0.00',
+            fx_cashback_rate: null,
+            settled_at: null,
+            raw_input_text: null,
+            merchant_or_note: '11月生活费',
+            created_at: '2026-11-10T08:00:00.000Z',
+            is_deleted: false,
+          },
+          items: [
+            {
+              id: 1,
+              tx_id: 'tx_mobile_101',
+              item_index: 0,
+              item_name: '11月生活费',
+              category_id: null,
+              budget_pool_id: null,
+              project_tag_id: null,
+              item_gross: '1500.00',
+              allocated_discount: '0.00',
+              item_net: '1500.00',
+              is_primary_item: true,
+              raw_formula_expr: null,
+            },
+          ],
+        }),
+      };
+
+      const flutterMultiItemOp = {
+        hlc: `${String(Date.now() + 2000).padStart(15, '0')}-0001-mobile-flutter`,
+        node_id: 'mobile-flutter',
+        entity_type: 'TRANSACTION' as const,
+        entity_id: 'tx_mobile_102',
+        op_type: 'UPSERT' as const,
+        created_at: '2026-11-11T12:30:00.000Z',
+        payload_json: JSON.stringify({
+          header: {
+            id: 'tx_mobile_102',
+            tx_date: '2026-11-11',
+            tx_type: 'EXPENSE',
+            total_gross: '120.00',
+            platform_discount: '0.00',
+            payment_discount: '0.00',
+            total_net: '120.00',
+            allocation_mode: 'PROPORTIONAL',
+            original_currency: 'CNY',
+            original_amount: null,
+            exchange_rate: '1.000000',
+            settlement_status: 'SETTLED',
+            hold_amount_cny: '0.00',
+            fx_cashback_rate: null,
+            settled_at: null,
+            raw_input_text: '教材 80 + 餐饮 40',
+            merchant_or_note: 'Flutter 凑单',
+            is_deleted: false,
+          },
+          items: [
+            {
+              id: 2,
+              tx_id: 'tx_mobile_102',
+              item_index: 1,
+              item_name: '食堂午餐',
+              category_id: 'CAT_FOOD',
+              budget_pool_id: 'POOL_DAILY',
+              project_tag_id: null,
+              item_gross: '40.00',
+              allocated_discount: '0.00',
+              item_net: '40.00',
+              is_primary_item: false,
+              raw_formula_expr: null,
+            },
+            {
+              id: 3,
+              tx_id: 'tx_mobile_102',
+              item_index: 0,
+              item_name: 'JLPT 专项教材',
+              category_id: null,
+              budget_pool_id: null,
+              project_tag_id: 'TAG_JLPT_N2',
+              item_gross: '80.00',
+              allocated_discount: '0.00',
+              item_net: '80.00',
+              is_primary_item: true,
+              raw_formula_expr: null,
+            },
+          ],
+        }),
+      };
+
+      const res = repo.applyRemoteOpLogs([flutterIncomeOp, flutterMultiItemOp]);
+      expect(res.appliedCount).toBe(2);
+
+      const txs = repo.getAllTransactions(true);
+      const incomeTx = txs.find((t) => t.header.id === 'tx_mobile_101');
+      expect(incomeTx).toBeDefined();
+      expect(incomeTx?.header.tx_timestamp).toBe('2026-11-10T08:00:00.000Z');
+      expect(incomeTx?.items[0].category_id).toBeNull();
+      expect(incomeTx?.items[0].budget_pool_id).toBeNull();
+
+      const multiTx = txs.find((t) => t.header.id === 'tx_mobile_102');
+      expect(multiTx).toBeDefined();
+      expect(multiTx?.header.tx_timestamp).toBe('2026-11-11T00:00:00.000Z');
+      // Items should be ordered by item_index ASC
+      expect(multiTx?.items.map((i) => i.item_name)).toEqual(['JLPT 专项教材', '食堂午餐']);
+      expect(multiTx?.items[0].category_id).toBeNull();
+      expect(multiTx?.items[0].budget_pool_id).toBeNull();
+      expect(multiTx?.items[0].project_tag_id).toBe('TAG_JLPT_N2');
+
+      // v_monthly_budget_status should count only the POOL_DAILY item (40.00)
+      const status = repo.getMonthlyBudgetStatus('2026-11');
+      const daily = status.pools.find((p) => p.pool_id === 'POOL_DAILY');
+      expect(daily?.spent_net).toBe('40.00');
+      expect(status.totalMonthlySpent).toBe('40.00');
+    });
+
+    it('preserves compacted historical transactions, tombstones, and settings on reseedFromBundle, and omits empty settings on export', () => {
+      const fresh = new LedgerRepository(':memory:', 'server-empty-settings');
+      expect('settings' in fresh.exportFullSyncBundle()).toBe(false);
+
+      const repo = new LedgerRepository(':memory:', 'server-reseed-test');
+      const olderHlc = '001700000000000-0001-mobile-flutter';
+      const newerHlc = '001799999999999-0001-mobile-flutter';
+      repo.reseedFromBundle({
+        nodeId: 'mobile-flutter',
+        exportedAt: '2026-12-23T00:00:00.000Z',
+        budgetPools: [],
+        monthlyBudgets: [],
+        categories: [],
+        projectTags: [
+          {
+            id: 'TAG_OFFSET_TEST',
+            name: '报销冲抵',
+            tag_type: 'OFFSET',
+            target_budget: null,
+            is_active: true,
+          },
+        ],
+        recurringRules: [],
+        settings: {
+          fx_default_cashback_rate: '0.0150',
+          fx_default_hold_ratio: '1.020',
+          fx_monthly_cashback_cap_cny: '200.00',
+        },
+        transactions: [
+          {
+            header: {
+              id: 'tx_compacted_hist_1',
+              tx_date: '2026-09-01',
+              tx_timestamp: '2026-09-01T10:00:00.000Z',
+              tx_type: 'EXPENSE',
+              total_gross: '66.00',
+              platform_discount: '0.00',
+              payment_discount: '0.00',
+              total_net: '66.00',
+              allocation_mode: 'SINGLE',
+              original_currency: 'CNY',
+              original_amount: null,
+              exchange_rate: '1.000000',
+              settlement_status: 'SETTLED',
+              hold_amount_cny: '0.00',
+              settled_at: null,
+              raw_input_text: '历史账单 66',
+              merchant_or_note: '已压缩历史',
+              is_deleted: false,
+              updated_hlc: newerHlc,
+            },
+            items: [
+              {
+                id: 1,
+                header_id: 'tx_compacted_hist_1',
+                tx_id: 'tx_compacted_hist_1',
+                item_index: 0,
+                item_name: '已压缩历史',
+                category_id: 'CAT_FOOD',
+                budget_pool_id: 'POOL_DAILY',
+                project_tag_id: null,
+                item_gross: '66.00',
+                allocated_discount: '0.00',
+                item_net: '66.00',
+                is_primary_item: true,
+                raw_formula_expr: null,
+              },
+            ],
+          },
+          {
+            header: {
+              id: 'tx_compacted_deleted_2',
+              tx_date: '2026-09-02',
+              tx_timestamp: '2026-09-02T10:00:00.000Z',
+              tx_type: 'EXPENSE',
+              total_gross: '18.00',
+              platform_discount: '0.00',
+              payment_discount: '0.00',
+              total_net: '18.00',
+              allocation_mode: 'SINGLE',
+              original_currency: 'CNY',
+              original_amount: null,
+              exchange_rate: '1.000000',
+              settlement_status: 'SETTLED',
+              hold_amount_cny: '0.00',
+              settled_at: null,
+              raw_input_text: null,
+              merchant_or_note: '已删除墓碑',
+              is_deleted: true,
+              updated_hlc: newerHlc,
+            },
+            items: [],
+          },
+        ],
+        // Only an older oplog exists; should NOT downgrade tx_compacted_hist_1
+        oplogs: [
+          {
+            hlc: olderHlc,
+            node_id: 'mobile-flutter',
+            entity_type: 'TRANSACTION',
+            entity_id: 'tx_compacted_hist_1',
+            op_type: 'UPSERT',
+            created_at: '2026-09-01T09:00:00.000Z',
+            payload_json: JSON.stringify({
+              header: {
+                id: 'tx_compacted_hist_1',
+                tx_date: '2026-09-01',
+                tx_type: 'EXPENSE',
+                total_gross: '999.00',
+                platform_discount: '0.00',
+                payment_discount: '0.00',
+                total_net: '999.00',
+                allocation_mode: 'SINGLE',
+                original_currency: 'CNY',
+                original_amount: null,
+                exchange_rate: '1.000000',
+                settlement_status: 'SETTLED',
+                hold_amount_cny: '0.00',
+                settled_at: null,
+                raw_input_text: null,
+                merchant_or_note: '旧版本不应覆盖',
+                is_deleted: false,
+              },
+              items: [],
+            }),
+          },
+        ],
+      });
+
+      const exported = repo.exportFullSyncBundle();
+      expect(exported.settings).toEqual({
+        fx_default_cashback_rate: '0.0150',
+        fx_default_hold_ratio: '1.020',
+        fx_monthly_cashback_cap_cny: '200.00',
+      });
+      const hist = exported.transactions?.find((t) => t.header.id === 'tx_compacted_hist_1');
+      expect(hist?.header.total_net).toBe('66.00');
+      expect(hist?.header.merchant_or_note).toBe('已压缩历史');
+      const tombstone = exported.transactions?.find((t) => t.header.id === 'tx_compacted_deleted_2');
+      expect(tombstone?.header.is_deleted).toBe(true);
+      expect(repo.getRecentTransactions(50).some((t) => t.header.id === 'tx_compacted_deleted_2')).toBe(false);
+      expect(repo.getMetadata().projectTags.some((t) => t.id === 'TAG_OFFSET_TEST' && t.tag_type === 'OFFSET')).toBe(true);
+    });
+
+    it('rolls back reseedFromBundle atomically when an error occurs midway', () => {
+      const repo = new LedgerRepository(':memory:', 'server-atomic-test');
+      const tx = repo.recordFromDsl('华莱士 25 #饮食', '2026-11-12');
+      repo.upsertSetting('fx_default_cashback_rate', '0.0200');
+
+      expect(() => {
+        repo.reseedFromBundle({
+          nodeId: 'bad-node',
+          exportedAt: '2026-12-23T00:00:00.000Z',
+          oplogs: [],
+          monthlyBudgets: [],
+          // Missing required name triggers NOT NULL constraint error midway
+          projectTags: [
+            {
+              id: 'TAG_BROKEN',
+              name: null as unknown as string,
+              tag_type: 'PROJECT',
+              target_budget: null,
+              is_active: true,
+            },
+          ],
+        });
+      }).toThrow();
+
+      expect(repo.getRecentTransactions(50).map((t) => t.header.id)).toContain(tx.header.id);
+      expect(repo.getSettings().fx_default_cashback_rate).toBe('0.0200');
+    });
+
+    it('enables WAL mode on file DB and migrates pre-Phase-1 schema in place', () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-phase1-mig-'));
+      const dbFile = path.join(tmpDir, 'pre_phase1.db');
+      try {
+        const seedDb = new DatabaseSync(dbFile);
+        seedDb.exec(`
+          CREATE TABLE budget_pools (
+            id VARCHAR(32) PRIMARY KEY,
+            name VARCHAR(64) NOT NULL,
+            pool_type VARCHAR(24) NOT NULL CHECK (pool_type IN ('FIXED','DAILY','FLEX','EMERGENCY','SINKING_FUND')),
+            is_monthly_budget BOOLEAN NOT NULL DEFAULT 1,
+            rollover_strategy VARCHAR(24) NOT NULL DEFAULT 'ACCUMULATE',
+            description TEXT,
+            sort_order SMALLINT NOT NULL DEFAULT 100
+          );
+          CREATE TABLE categories (
+            id VARCHAR(32) PRIMARY KEY,
+            parent_id VARCHAR(32) REFERENCES categories(id),
+            name VARCHAR(64) NOT NULL,
+            default_pool_id VARCHAR(32) NOT NULL REFERENCES budget_pools(id),
+            icon_name VARCHAR(32),
+            keywords TEXT,
+            sort_order SMALLINT NOT NULL DEFAULT 100
+          );
+          CREATE TABLE monthly_budgets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            year_month CHAR(7) NOT NULL,
+            pool_id VARCHAR(32) NOT NULL REFERENCES budget_pools(id),
+            base_allocation NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+            rollover_from_prev NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+            reserved_fixed NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+            swept_to_fund NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+            note TEXT,
+            UNIQUE (year_month, pool_id)
+          );
+          CREATE TABLE projects_and_tags (
+            id VARCHAR(32) PRIMARY KEY,
+            name VARCHAR(64) NOT NULL UNIQUE,
+            tag_type VARCHAR(24) NOT NULL CHECK (tag_type IN ('PROJECT','SCENE','STOCK_CONSUME')),
+            target_budget NUMERIC(10, 2) DEFAULT NULL,
+            start_date DATE DEFAULT NULL,
+            end_date DATE DEFAULT NULL,
+            is_active BOOLEAN NOT NULL DEFAULT 1,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE TABLE transaction_headers (
+            id VARCHAR(36) PRIMARY KEY,
+            tx_date DATE NOT NULL,
+            tx_timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            tx_type VARCHAR(24) NOT NULL CHECK (tx_type IN ('EXPENSE','INCOME')),
+            total_gross NUMERIC(12, 2) NOT NULL,
+            platform_discount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+            payment_discount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+            total_net NUMERIC(12, 2) NOT NULL,
+            allocation_mode VARCHAR(20) NOT NULL DEFAULT 'PROPORTIONAL',
+            original_currency VARCHAR(8) NOT NULL DEFAULT 'CNY',
+            original_amount NUMERIC(12, 2) DEFAULT NULL,
+            exchange_rate NUMERIC(12, 6) DEFAULT 1.000000,
+            settlement_status VARCHAR(20) NOT NULL DEFAULT 'SETTLED',
+            hold_amount_cny NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+            fx_cashback_rate NUMERIC(5, 4) DEFAULT NULL,
+            settled_at TIMESTAMP DEFAULT NULL,
+            raw_input_text TEXT,
+            merchant_or_note TEXT,
+            is_deleted INTEGER NOT NULL DEFAULT 0,
+            updated_hlc VARCHAR(64) DEFAULT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE TABLE transaction_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            header_id VARCHAR(36) NOT NULL REFERENCES transaction_headers(id) ON DELETE CASCADE,
+            item_name VARCHAR(128) NOT NULL,
+            category_id VARCHAR(32) NOT NULL REFERENCES categories(id),
+            budget_pool_id VARCHAR(32) NOT NULL REFERENCES budget_pools(id),
+            project_tag_id VARCHAR(32) REFERENCES projects_and_tags(id),
+            item_gross NUMERIC(12, 2) NOT NULL,
+            allocated_discount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+            item_net NUMERIC(12, 2) NOT NULL,
+            is_primary_item BOOLEAN NOT NULL DEFAULT 0,
+            raw_formula_expr VARCHAR(64) DEFAULT NULL
+          );
+          CREATE TABLE recurring_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title VARCHAR(64) NOT NULL,
+            rule_type VARCHAR(24) NOT NULL CHECK (rule_type IN ('FIXED_EXPENSE','FX_SUBSCRIPTION')),
+            cron_cycle VARCHAR(16) NOT NULL CHECK (cron_cycle IN ('MONTHLY','YEARLY')),
+            trigger_day SMALLINT NOT NULL,
+            currency VARCHAR(8) NOT NULL DEFAULT 'CNY',
+            amount NUMERIC(10, 2) NOT NULL,
+            category_id VARCHAR(32) REFERENCES categories(id),
+            budget_pool_id VARCHAR(32) REFERENCES budget_pools(id),
+            auto_reserve_budget BOOLEAN NOT NULL DEFAULT 1,
+            is_active BOOLEAN NOT NULL DEFAULT 1
+          );
+          INSERT INTO budget_pools (id, name, pool_type) VALUES ('POOL_DAILY', '饮食', 'DAILY');
+          INSERT INTO categories (id, name, default_pool_id) VALUES ('CAT_FOOD', '餐饮', 'POOL_DAILY');
+          INSERT INTO transaction_headers (id, tx_date, tx_type, total_gross, total_net, merchant_or_note)
+            VALUES ('tx_pre_mig', '2026-11-01', 'EXPENSE', 15.00, 15.00, '旧账单');
+          INSERT INTO transaction_items (header_id, item_name, category_id, budget_pool_id, item_gross, item_net)
+            VALUES ('tx_pre_mig', '旧账单', 'CAT_FOOD', 'POOL_DAILY', 15.00, 15.00);
+        `);
+        seedDb.close();
+
+        const repo = new LedgerRepository(dbFile, 'mig-test');
+        try {
+          const jm = repo.db.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
+          expect(jm.journal_mode.toLowerCase()).toBe('wal');
+          const bt = repo.db.prepare('PRAGMA busy_timeout').get() as { timeout: number };
+          expect(bt.timeout).toBeGreaterThanOrEqual(5000);
+
+          const cols = repo.db
+            .prepare('PRAGMA table_info(transaction_items)')
+            .all() as Array<{ name: string; notnull: number }>;
+          expect(cols.find((c) => c.name === 'category_id')?.notnull).toBe(0);
+          expect(cols.find((c) => c.name === 'budget_pool_id')?.notnull).toBe(0);
+          expect(cols.some((c) => c.name === 'item_index')).toBe(true);
+
+          const idx = repo.db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_tx_items_header'")
+            .get();
+          expect(idx).toBeDefined();
+
+          // Existing row preserved
+          expect(repo.getRecentTransactions(10).map((t) => t.header.id)).toContain('tx_pre_mig');
+
+          // OFFSET tag type accepted after migration
+          expect(() => {
+            repo.db
+              .prepare("INSERT INTO projects_and_tags (id, name, tag_type) VALUES ('TAG_OFF', '冲抵', 'OFFSET')")
+              .run();
+          }).not.toThrow();
+
+          const migRow = repo.db
+            .prepare('SELECT version, name FROM schema_migrations WHERE version = 1')
+            .get() as { version: number; name: string };
+          expect(migRow).toEqual({ version: 1, name: '202612_flutter_sync_alignment' });
+          expect(repo.db.prepare('PRAGMA foreign_key_check').all()).toHaveLength(0);
+        } finally {
+          repo.close();
+        }
+      } finally {
+        try {
+          fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+        } catch {
+          // Windows/sandbox temp dir handle cleanup fallback
+        }
+      }
+    });
+  });
 });

@@ -204,9 +204,11 @@ export interface TransactionHeader {
 export interface TransactionItem {
   id: number;
   header_id: string;
+  tx_id?: string;
+  item_index?: number;
   item_name: string;
-  category_id: string;
-  budget_pool_id: string;
+  category_id: string | null;
+  budget_pool_id: string | null;
   project_tag_id: string | null;
   item_gross: string;
   allocated_discount: string;
@@ -329,6 +331,7 @@ export interface FullSyncBundle {
   projectTags?: ProjectTag[];
   recurringRules?: RecurringRule[];
   transactions?: TransactionAggregate[];
+  settings?: Record<string, string>;
 }
 
 // ============================================================================

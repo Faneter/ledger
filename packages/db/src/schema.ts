@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS projects_and_tags (
     tag_type            VARCHAR(24) NOT NULL CHECK (tag_type IN (
                             'PROJECT',      -- 专项立项
                             'SCENE',        -- 消费场景标签
-                            'STOCK_CONSUME' -- 零元消耗打卡标记
+                            'STOCK_CONSUME',-- 零元消耗打卡标记
+                            'OFFSET'        -- 冲抵/报销抵扣标签
                         )),
     target_budget       NUMERIC(10, 2) DEFAULT NULL,
     start_date          DATE DEFAULT NULL,
@@ -118,9 +119,10 @@ CREATE TABLE IF NOT EXISTS transaction_headers (
 CREATE TABLE IF NOT EXISTS transaction_items (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     header_id           VARCHAR(36) NOT NULL REFERENCES transaction_headers(id) ON DELETE CASCADE,
+    item_index          INTEGER NOT NULL DEFAULT 0,
     item_name           VARCHAR(128) NOT NULL,
-    category_id         VARCHAR(32) NOT NULL REFERENCES categories(id),
-    budget_pool_id      VARCHAR(32) NOT NULL REFERENCES budget_pools(id),
+    category_id         VARCHAR(32) DEFAULT NULL REFERENCES categories(id),
+    budget_pool_id      VARCHAR(32) DEFAULT NULL REFERENCES budget_pools(id),
     project_tag_id      VARCHAR(32) REFERENCES projects_and_tags(id),
     item_gross          NUMERIC(12, 2) NOT NULL,
     allocated_discount  NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
@@ -181,10 +183,27 @@ CREATE TABLE IF NOT EXISTS sync_conflicts (
 );
 
 -- ----------------------------------------------------------------------------
+-- 10.5. 应用级配置与迁移版本表
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS app_settings (
+    key                 VARCHAR(64) PRIMARY KEY,
+    value               TEXT NOT NULL,
+    updated_hlc         VARCHAR(64) DEFAULT NULL,
+    updated_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version             INTEGER PRIMARY KEY,
+    name                VARCHAR(128) NOT NULL,
+    applied_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ----------------------------------------------------------------------------
 -- 11. 高频查询索引
 -- ----------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_tx_headers_date ON transaction_headers(tx_date);
 CREATE INDEX IF NOT EXISTS idx_tx_headers_status ON transaction_headers(settlement_status);
+CREATE INDEX IF NOT EXISTS idx_tx_items_header ON transaction_items(header_id);
 CREATE INDEX IF NOT EXISTS idx_tx_items_pool ON transaction_items(budget_pool_id);
 CREATE INDEX IF NOT EXISTS idx_tx_items_category ON transaction_items(category_id);
 CREATE INDEX IF NOT EXISTS idx_tx_items_project ON transaction_items(project_tag_id);

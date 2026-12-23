@@ -915,4 +915,193 @@ describe('Stage 5: @ledger/server Distributed Sync & Disaster Recovery Server', 
       expect(customTag.target_budget).toBe('1800.00');
     });
   });
+
+  // ==========================================================================
+  // 测试 8：阶段 1 - Flutter 同步对齐、Epoch 写前校验 409 与压缩快照 Reseed
+  // ==========================================================================
+  describe('8. Phase 1 Flutter Sync Compatibility & Epoch Guard', () => {
+    it('syncs Flutter-format ops (no tx_timestamp, tx_id/item_index, nullable refs) and returns fullBundle.transactions', async () => {
+      const server = createLedgerServer({ dbPath: ':memory:', nodeId: 'server-flutter-e2e' });
+      const res = await server.inject({
+        method: 'POST',
+        url: '/api/sync/exchange',
+        body: {
+          expectedServerEpochId: server.serverEpochId,
+          ops: [
+            {
+              hlc: `${String(Date.now() + 1000).padStart(15, '0')}-0001-mobile-flutter`,
+              node_id: 'mobile-flutter',
+              entity_type: 'TRANSACTION',
+              entity_id: 'tx_flutter_srv_1',
+              op_type: 'UPSERT',
+              created_at: '2026-12-20T12:00:00.000Z',
+              payload_json: JSON.stringify({
+                header: {
+                  id: 'tx_flutter_srv_1',
+                  tx_date: '2026-12-20',
+                  tx_type: 'INCOME',
+                  total_gross: '500.00',
+                  platform_discount: '0.00',
+                  payment_discount: '0.00',
+                  total_net: '500.00',
+                  allocation_mode: 'SINGLE',
+                  original_currency: 'CNY',
+                  original_amount: null,
+                  exchange_rate: '1.000000',
+                  settlement_status: 'SETTLED',
+                  hold_amount_cny: '0.00',
+                  fx_cashback_rate: null,
+                  settled_at: null,
+                  raw_input_text: null,
+                  merchant_or_note: '兼职收入',
+                  created_at: '2026-12-20T12:00:00.000Z',
+                  is_deleted: false,
+                },
+                items: [
+                  {
+                    id: 1,
+                    tx_id: 'tx_flutter_srv_1',
+                    item_index: 0,
+                    item_name: '兼职收入',
+                    category_id: null,
+                    budget_pool_id: null,
+                    project_tag_id: null,
+                    item_gross: '500.00',
+                    allocated_discount: '0.00',
+                    item_net: '500.00',
+                    is_primary_item: true,
+                    raw_formula_expr: null,
+                  },
+                ],
+              }),
+            },
+          ],
+        },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.appliedCount).toBe(1);
+      expect(res.body.fullBundle.transactions.some((t: any) => t.header.id === 'tx_flutter_srv_1')).toBe(true);
+      expect('settings' in res.body.fullBundle).toBe(false);
+    });
+
+    it('rejects /api/sync/exchange with 409 before writing when expectedServerEpochId mismatches', async () => {
+      const server = createLedgerServer({ dbPath: ':memory:', nodeId: 'server-epoch-guard' });
+      const res = await server.inject({
+        method: 'POST',
+        url: '/api/sync/exchange',
+        body: {
+          expectedServerEpochId: 'epoch_stale_old_server',
+          ops: [
+            {
+              hlc: `${String(Date.now() + 5000).padStart(15, '0')}-0001-mobile-flutter`,
+              node_id: 'mobile-flutter',
+              entity_type: 'TRANSACTION',
+              entity_id: 'tx_should_not_land',
+              op_type: 'UPSERT',
+              created_at: '2026-12-21T00:00:00.000Z',
+              payload_json: JSON.stringify({
+                header: {
+                  id: 'tx_should_not_land',
+                  tx_date: '2026-12-21',
+                  tx_type: 'EXPENSE',
+                  total_gross: '88.00',
+                  platform_discount: '0.00',
+                  payment_discount: '0.00',
+                  total_net: '88.00',
+                  allocation_mode: 'SINGLE',
+                  original_currency: 'CNY',
+                  original_amount: null,
+                  exchange_rate: '1.000000',
+                  settlement_status: 'SETTLED',
+                  hold_amount_cny: '0.00',
+                  merchant_or_note: '不应写入',
+                  is_deleted: false,
+                },
+                items: [],
+              }),
+            },
+          ],
+        },
+      });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.body.error).toBe('SERVER_EPOCH_MISMATCH');
+      expect(res.body.serverResetDetected).toBe(true);
+      expect(res.body.serverEpochId).toBe(server.serverEpochId);
+      expect(server.repo.getOpLogs()).toHaveLength(0);
+      expect(server.repo.getAllTransactions(true)).toHaveLength(0);
+    });
+
+    it('restores compacted Flutter bundle transactions and settings via /api/sync/reseed and exports them', async () => {
+      const server = createLedgerServer({ dbPath: ':memory:', nodeId: 'server-compacted-reseed' });
+      const reseedRes = await server.inject({
+        method: 'POST',
+        url: '/api/sync/reseed',
+        body: {
+          bundle: {
+            nodeId: 'mobile-flutter',
+            exportedAt: '2026-12-23T00:00:00.000Z',
+            oplogs: [],
+            monthlyBudgets: [],
+            settings: {
+              fx_default_cashback_rate: '0.0100',
+              fx_default_hold_ratio: '1.020',
+            },
+            transactions: [
+              {
+                header: {
+                  id: 'tx_compacted_srv_1',
+                  tx_date: '2026-08-15',
+                  tx_type: 'EXPENSE',
+                  total_gross: '35.50',
+                  platform_discount: '0.00',
+                  payment_discount: '0.00',
+                  total_net: '35.50',
+                  allocation_mode: 'SINGLE',
+                  original_currency: 'CNY',
+                  original_amount: null,
+                  exchange_rate: '1.000000',
+                  settlement_status: 'SETTLED',
+                  hold_amount_cny: '0.00',
+                  merchant_or_note: '老账单无oplog',
+                  is_deleted: false,
+                },
+                items: [
+                  {
+                    id: 1,
+                    tx_id: 'tx_compacted_srv_1',
+                    item_index: 0,
+                    item_name: '老账单无oplog',
+                    category_id: 'CAT_FOOD',
+                    budget_pool_id: 'POOL_DAILY',
+                    project_tag_id: null,
+                    item_gross: '35.50',
+                    allocated_discount: '0.00',
+                    item_net: '35.50',
+                    is_primary_item: true,
+                    raw_formula_expr: null,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+
+      expect(reseedRes.statusCode).toBe(200);
+      expect(reseedRes.body.restored).toBe(true);
+      expect(reseedRes.body.serverEpochId).toBe(server.serverEpochId);
+      expect(reseedRes.body.transactionsCount).toBe(1);
+
+      const exportRes = await server.inject({ method: 'GET', url: '/api/backup/export' });
+      expect(exportRes.statusCode).toBe(200);
+      expect(exportRes.body.transactions).toHaveLength(1);
+      expect(exportRes.body.transactions[0].header.id).toBe('tx_compacted_srv_1');
+      expect(exportRes.body.settings).toEqual({
+        fx_default_cashback_rate: '0.0100',
+        fx_default_hold_ratio: '1.020',
+      });
+    });
+  });
 });

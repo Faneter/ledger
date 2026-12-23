@@ -6,11 +6,11 @@ import {
   Category,
   ProjectTag,
   SyncOpLogEntry,
-  SyncConflict,
-  TransactionAggregate,
+  getLocalTodayDateStr,
+  getLocalYearMonthStr,
   parseQuickInputDsl,
 } from '@ledger/core';
-import { LedgerRepository, type FullSyncBundle } from '@ledger/db';
+import { LedgerRepository } from '@ledger/db';
 
 export interface LedgerServerOptions {
   dbPath?: string;
@@ -129,11 +129,11 @@ export function createLedgerServer(
       const ym =
         query.get('yearMonth') ||
         options.currentYearMonth ||
-        new Date().toISOString().slice(0, 7);
+        getLocalYearMonthStr();
       const cd =
         query.get('currentDate') ||
         options.currentDate ||
-        new Date().toISOString().slice(0, 10);
+        getLocalTodayDateStr();
       const oplogs = repo.getOpLogs();
       const latestHlc =
         oplogs.length > 0 ? oplogs[oplogs.length - 1].hlc : null;
@@ -315,7 +315,24 @@ export function createLedgerServer(
 
     // 14. POST /api/sync/exchange
     if (method === 'POST' && pathname === '/api/sync/exchange') {
-      const { sinceHlc, ops } = (body as any) || {};
+      const { sinceHlc, ops, expectedServerEpochId } = (body as any) || {};
+      if (
+        typeof expectedServerEpochId === 'string' &&
+        expectedServerEpochId.length > 0 &&
+        expectedServerEpochId !== serverEpochId
+      ) {
+        return {
+          statusCode: 409,
+          body: {
+            error: 'SERVER_EPOCH_MISMATCH',
+            message: 'Server epoch has changed; resolve reset before syncing ops',
+            serverNodeId: repo.nodeId,
+            serverEpochId,
+            expectedServerEpochId,
+            serverResetDetected: true,
+          },
+        };
+      }
       try {
         const incomingOps: SyncOpLogEntry[] = Array.isArray(ops) ? ops : [];
         const { appliedCount } = repo.applyRemoteOpLogs(incomingOps);
@@ -347,7 +364,11 @@ export function createLedgerServer(
     // 15. POST /api/sync/reseed
     if (method === 'POST' && pathname === '/api/sync/reseed') {
       const { bundle } = (body as any) || {};
-      if (!bundle || !Array.isArray(bundle.oplogs)) {
+      if (
+        !bundle ||
+        typeof bundle !== 'object' ||
+        (!Array.isArray(bundle.oplogs) && !Array.isArray(bundle.transactions))
+      ) {
         return {
           statusCode: 400,
           body: { error: 'Missing valid bundle in request body' },
@@ -359,7 +380,9 @@ export function createLedgerServer(
           statusCode: 200,
           body: {
             restored: true,
+            serverEpochId,
             oplogCount: repo.getOpLogs().length,
+            transactionsCount: repo.getAllTransactions(false).length,
           },
         };
       } catch (err) {
