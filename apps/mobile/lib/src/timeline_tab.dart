@@ -266,32 +266,32 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
 
   @override
   Widget build(BuildContext context) {
-    return RefreshIndicator.adaptive(
-      onRefresh: widget.onPullSync,
-      child: Column(
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: MorphSegmentedControl<int>(
-              options: const <MorphSegmentOption<int>>[
-                MorphSegmentOption<int>(
-                  value: 0,
-                  icon: Icons.receipt_long_outlined,
-                  label: '按日流水',
-                ),
-                MorphSegmentOption<int>(
-                  value: 1,
-                  icon: Icons.event_repeat_outlined,
-                  label: '周期扣款',
-                ),
-              ],
-              selectedValue: _segmentIndex,
-              onChanged: (idx) {
-                setState(() => _segmentIndex = idx);
-              },
-            ),
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: MorphSegmentedControl<int>(
+            options: const <MorphSegmentOption<int>>[
+              MorphSegmentOption<int>(
+                value: 0,
+                icon: Icons.receipt_long_outlined,
+                label: '按日流水',
+              ),
+              MorphSegmentOption<int>(
+                value: 1,
+                icon: Icons.event_repeat_outlined,
+                label: '周期扣款',
+              ),
+            ],
+            selectedValue: _segmentIndex,
+            onChanged: (idx) {
+              setState(() => _segmentIndex = idx);
+            },
           ),
-          Expanded(
+        ),
+        Expanded(
+          child: RefreshIndicator.adaptive(
+            onRefresh: widget.onPullSync,
             child: _segmentIndex == 0
                 ? _buildTimelineList(context)
                 : RecurringRulesView(
@@ -300,8 +300,8 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                     scrollController: _recurringScrollCtrl,
                   ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 

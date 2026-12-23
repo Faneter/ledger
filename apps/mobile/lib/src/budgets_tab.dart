@@ -149,32 +149,32 @@ class _BudgetsTabState extends State<BudgetsTab> {
     final remDays = (dailySummary['remainingDays'] as num?)?.toInt() ?? 15;
     final monthTimeProgress = computeMonthTimeProgress(selectedMonth);
 
-    return RefreshIndicator.adaptive(
-      onRefresh: widget.onPullSync,
-      child: Column(
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: MorphSegmentedControl<int>(
-              options: const <MorphSegmentOption<int>>[
-                MorphSegmentOption<int>(
-                  value: 0,
-                  icon: Icons.account_balance_wallet_outlined,
-                  label: '月度预算池',
-                ),
-                MorphSegmentOption<int>(
-                  value: 1,
-                  icon: Icons.flag_outlined,
-                  label: '专项预算',
-                ),
-              ],
-              selectedValue: _segmentIndex,
-              onChanged: (idx) {
-                setState(() => _segmentIndex = idx);
-              },
-            ),
+    return Column(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: MorphSegmentedControl<int>(
+            options: const <MorphSegmentOption<int>>[
+              MorphSegmentOption<int>(
+                value: 0,
+                icon: Icons.account_balance_wallet_outlined,
+                label: '月度预算池',
+              ),
+              MorphSegmentOption<int>(
+                value: 1,
+                icon: Icons.flag_outlined,
+                label: '专项预算',
+              ),
+            ],
+            selectedValue: _segmentIndex,
+            onChanged: (idx) {
+              setState(() => _segmentIndex = idx);
+            },
           ),
-          Expanded(
+        ),
+        Expanded(
+          child: RefreshIndicator.adaptive(
+            onRefresh: widget.onPullSync,
             child: _segmentIndex == 0
                 ? ListView(
                     controller: _poolsScrollCtrl,
@@ -240,8 +240,8 @@ class _BudgetsTabState extends State<BudgetsTab> {
                     ],
                   ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

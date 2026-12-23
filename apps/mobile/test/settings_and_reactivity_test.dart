@@ -279,6 +279,13 @@ void main() {
     expect(find.byType(MorphSegmentedControl<int>), findsOneWidget);
     expect(
       find.descendant(
+        of: find.byType(RefreshIndicator),
+        matching: find.byType(MorphSegmentedControl<int>),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
         of: find.byType(MorphSegmentedControl<int>),
         matching: find.byType(ClipRSuperellipse),
       ),
@@ -426,6 +433,13 @@ void main() {
     expect(
       find.byType(MorphSegmentedControl<int>),
       findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(RefreshIndicator),
+        matching: find.byType(MorphSegmentedControl<int>),
+      ),
+      findsNothing,
     );
 
     await tester.tap(find.byTooltip('记一笔'));
