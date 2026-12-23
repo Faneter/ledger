@@ -5,7 +5,8 @@ import 'package:geek_ledger_mobile/main.dart';
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
 import 'package:geek_ledger_mobile/src/timeline/transaction_card.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphAlertDialog;
+import 'package:morph_ui/morph_ui.dart'
+    show MorphAlertDialog, MorphEmptyState, MorphGroupedSection;
 
 import 'test_helpers.dart';
 
@@ -109,6 +110,8 @@ void main() {
 
     // Empty state cards render cleanly & Voucher / Fixed Assets / FX / Manual Rollover / Engine status are all gone
     expect(find.textContaining('暂无周期性扣款规则'), findsOneWidget);
+    expect(find.byType(MorphEmptyState), findsOneWidget);
+    expect(find.text('创建周期规则'), findsOneWidget);
     expect(find.textContaining('固定资产'), findsNothing);
     expect(find.text('添置资产'), findsNothing);
     expect(find.textContaining('外币参数'), findsNothing);
@@ -130,6 +133,7 @@ void main() {
     await tester.pumpAndSettle(const Duration(milliseconds: 300));
 
     expect(find.text('校园网月租'), findsOneWidget);
+    expect(find.byType(MorphGroupedSection), findsOneWidget);
     expect(offlineEngine.recurringRules.length, 1);
     expect(offlineEngine.pendingSyncCount, greaterThan(0));
 

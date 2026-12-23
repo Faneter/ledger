@@ -74,6 +74,7 @@ void main() {
     await tester.tap(projectSeg);
     await tester.pumpAndSettle();
 
+    expect(find.text('新建专项预算'), findsOneWidget);
     final addProjBtn = find.text('新增专项');
     await tester.ensureVisible(addProjBtn);
     await tester.tap(addProjBtn);

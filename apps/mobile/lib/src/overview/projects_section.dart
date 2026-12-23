@@ -123,10 +123,14 @@ class ProjectsSection extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         if (projects.isEmpty)
-          const MorphEmptyState(
+          MorphEmptyState(
             compact: true,
             icon: Icons.flag_outlined,
             title: '暂无专项预算立项',
+            subtitle: '为旅行、大件采购等跨期目标单独跟踪预算',
+            actionLabel: '新建专项预算',
+            actionIcon: Icons.add,
+            onAction: () => _openProjectEditorDialog(context),
           )
         else
           for (final tag in projects) _buildProjectCard(context, tag),

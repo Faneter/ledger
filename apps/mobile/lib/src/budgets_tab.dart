@@ -196,12 +196,15 @@ class _BudgetsTabState extends State<BudgetsTab> {
                         ),
                       ),
                       if (pools.isEmpty)
-                        const MorphEmptyState(
+                        MorphEmptyState(
                           compact: true,
                           icon: Icons.account_balance_wallet_outlined,
                           title: '暂无月度预算池',
                           subtitle:
-                              '点击右上角「新增/调配」创建预算池，或通过右下角「+ 记一笔」直接记账',
+                              '点击下方按钮创建预算池，或通过右下角「+ 记一笔」直接记账',
+                          actionLabel: '新建预算池',
+                          actionIcon: Icons.add,
+                          onAction: () => _openPoolEditorDialog(context),
                         )
                       else
                         for (final pool in pools)

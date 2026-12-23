@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphAlertDialog, MorphDialogAction;
+    show MorphAlertDialog, MorphDialogAction, MorphListTile;
 
 class EditTransactionDialog extends StatefulWidget {
   const EditTransactionDialog({
@@ -249,9 +249,10 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
               ],
             ),
             const SizedBox(height: 8),
-            SwitchListTile.adaptive(
+            MorphListTile.switchTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('进行中 (勾选后在记账标签栏显示)'),
+              dense: true,
+              title: '进行中 (勾选后在记账标签栏显示)',
               value: _isActive,
               onChanged: (v) => setState(() => _isActive = v),
             ),
