@@ -14,6 +14,7 @@ class OverviewTab extends StatelessWidget {
     required this.onSettleFx,
     required this.onPullSync,
     required this.onEngineChanged,
+    this.scrollController,
   });
 
   final FlutterLedgerEngine engine;
@@ -21,6 +22,7 @@ class OverviewTab extends StatelessWidget {
   final Future<void> Function(Map<String, dynamic> tx) onSettleFx;
   final Future<void> Function() onPullSync;
   final VoidCallback onEngineChanged;
+  final ScrollController? scrollController;
 
   void _showPendingHoldSheet(
     BuildContext context,
@@ -152,6 +154,7 @@ class OverviewTab extends StatelessWidget {
     return RefreshIndicator.adaptive(
       onRefresh: onPullSync,
       child: ListView(
+        controller: scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
           16,

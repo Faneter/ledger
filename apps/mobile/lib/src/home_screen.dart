@@ -32,30 +32,80 @@ class LedgerHomeScreen extends StatefulWidget {
 }
 
 class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
-  static const List<MorphNavDestination> _navDestinations =
-      <MorphNavDestination>[
-    MorphNavDestination(
-      icon: Icons.today_outlined,
-      selectedIcon: Icons.today,
-      label: '今日看板',
-    ),
-    MorphNavDestination(
-      icon: Icons.receipt_long_outlined,
-      selectedIcon: Icons.receipt_long,
-      label: '流水与周期',
-    ),
-    MorphNavDestination(
-      icon: Icons.pie_chart_outline,
-      selectedIcon: Icons.pie_chart,
-      label: '预算与专项',
-    ),
-  ];
-
   int _tabIndex = 0;
   late String _selectedMonth;
   String? _projectFilterTagId;
   int _projectFilterNonce = 0;
   late EngineChangeNotifier _engineNotifier;
+  final ScrollController _overviewScrollCtrl = ScrollController();
+  final ValueNotifier<int> _timelineReselectSignal = ValueNotifier<int>(0);
+  final ValueNotifier<int> _budgetsReselectSignal = ValueNotifier<int>(0);
+
+  List<MorphNavDestination> _buildNavDestinations(
+    ColorScheme cs,
+    int pendingOverviewCount,
+  ) {
+    Widget? overviewBadge;
+    if (pendingOverviewCount > 0) {
+      final badgeText =
+          pendingOverviewCount > 99 ? '99+' : '$pendingOverviewCount';
+      overviewBadge = ExcludeSemantics(
+        child: Container(
+          key: const ValueKey<String>('overview_pending_badge'),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: cs.error,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            badgeText,
+            style: TextStyle(
+              color: cs.onError,
+              fontSize: 9,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return <MorphNavDestination>[
+      MorphNavDestination(
+        icon: Icons.today_outlined,
+        selectedIcon: Icons.today,
+        label: '今日看板',
+        badge: overviewBadge,
+      ),
+      const MorphNavDestination(
+        icon: Icons.receipt_long_outlined,
+        selectedIcon: Icons.receipt_long,
+        label: '流水与周期',
+      ),
+      const MorphNavDestination(
+        icon: Icons.pie_chart_outline,
+        selectedIcon: Icons.pie_chart,
+        label: '预算与专项',
+      ),
+    ];
+  }
+
+  void _handleDestinationReselected(int index) {
+    if (index == 0) {
+      if (_overviewScrollCtrl.hasClients && _overviewScrollCtrl.offset > 0) {
+        _overviewScrollCtrl.animateTo(
+          0,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    } else if (index == 1) {
+      _timelineReselectSignal.value += 1;
+    } else if (index == 2) {
+      _budgetsReselectSignal.value += 1;
+    }
+  }
 
   @override
   void initState() {
@@ -76,6 +126,9 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
 
   @override
   void dispose() {
+    _overviewScrollCtrl.dispose();
+    _timelineReselectSignal.dispose();
+    _budgetsReselectSignal.dispose();
     _engineNotifier.dispose();
     super.dispose();
   }
@@ -262,6 +315,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
               onSettleFx: _showSettleFxDialog,
               onPullSync: _pullSync,
               onEngineChanged: _noopEngineChanged,
+              scrollController: _overviewScrollCtrl,
             );
           case 1:
             return TimelineAndRecurringTab(
@@ -272,6 +326,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
               onEngineChanged: _noopEngineChanged,
               externalProjectFilter: _projectFilterTagId,
               externalFilterNonce: _projectFilterNonce,
+              scrollToTopSignal: _timelineReselectSignal,
             );
           case 2:
           default:
@@ -281,6 +336,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
               onPullSync: _pullSync,
               onEngineChanged: _noopEngineChanged,
               onFilterByProject: _jumpToProjectTimeline,
+              scrollToTopSignal: _budgetsReselectSignal,
             );
         }
       },
@@ -292,73 +348,80 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     final engine = widget.engine;
     final cs = Theme.of(context).colorScheme;
 
-    return AdaptiveMorphNavScaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        centerTitle: false,
-        titleSpacing: 12,
-        title: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: _openMonthPickerDialog,
-          child: Tooltip(
-            message: '切换账单月份',
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 6,
-              ),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  const Icon(Icons.calendar_month_outlined, size: 15),
-                  const SizedBox(width: 5),
-                  Text(
-                    _selectedMonth,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
+    return ListenableBuilder(
+      listenable: _engineNotifier,
+      child: _buildTabBody(engine),
+      builder: (context, tabBody) {
+        final pendingOverviewCount =
+            engine.getPendingFxTransactions().length +
+                engine.getPendingRecurringRules(_selectedMonth).length;
+        return AdaptiveMorphNavScaffold(
+          appBar: AppBar(
+            automaticallyImplyLeading: false,
+            centerTitle: false,
+            titleSpacing: 12,
+            title: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: _openMonthPickerDialog,
+              child: Tooltip(
+                message: '切换账单月份',
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
                   ),
-                  const SizedBox(width: 2),
-                  const Icon(Icons.arrow_drop_down, size: 16),
-                ],
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const Icon(Icons.calendar_month_outlined, size: 15),
+                      const SizedBox(width: 5),
+                      Text(
+                        _selectedMonth,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      const Icon(Icons.arrow_drop_down, size: 16),
+                    ],
+                  ),
+                ),
               ),
             ),
+            actions: <Widget>[
+              SyncStatusPill(
+                engine: engine,
+                onTap: () => _openSettings(focusSync: true),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                padding: const EdgeInsets.all(4),
+                tooltip: '设置',
+                icon: const Icon(Icons.settings_outlined, size: 20),
+                onPressed: () => _openSettings(),
+              ),
+              const SizedBox(width: 6),
+            ],
           ),
-        ),
-        actions: <Widget>[
-          ListenableBuilder(
-            listenable: _engineNotifier,
-            builder: (context, _) => SyncStatusPill(
-              engine: engine,
-              onTap: () => _openSettings(focusSync: true),
-            ),
+          body: tabBody!,
+          destinations: _buildNavDestinations(cs, pendingOverviewCount),
+          selectedIndex: _tabIndex,
+          onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+          onDestinationReselected: _handleDestinationReselected,
+          action: MorphNavAction(
+            icon: Icons.add,
+            tooltip: '记一笔',
+            prominence: MorphNavActionProminence.primary,
+            onPressed: () => _openQuickRecordSheet(),
           ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            padding: const EdgeInsets.all(4),
-            tooltip: '设置',
-            icon: const Icon(Icons.settings_outlined, size: 20),
-            onPressed: () => _openSettings(),
-          ),
-          const SizedBox(width: 6),
-        ],
-      ),
-      body: _buildTabBody(engine),
-      destinations: _navDestinations,
-      selectedIndex: _tabIndex,
-      onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-      action: MorphNavAction(
-        icon: Icons.add,
-        tooltip: '记一笔',
-        prominence: MorphNavActionProminence.primary,
-        onPressed: () => _openQuickRecordSheet(),
-      ),
+        );
+      },
     );
   }
 }

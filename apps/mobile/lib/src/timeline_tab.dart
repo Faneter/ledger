@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart' show MorphNavScope;
 
@@ -18,6 +19,7 @@ class TimelineAndRecurringTab extends StatefulWidget {
     required this.onEngineChanged,
     this.externalProjectFilter,
     this.externalFilterNonce = 0,
+    this.scrollToTopSignal,
   });
 
   final FlutterLedgerEngine engine;
@@ -27,6 +29,7 @@ class TimelineAndRecurringTab extends StatefulWidget {
   final VoidCallback onEngineChanged;
   final String? externalProjectFilter;
   final int externalFilterNonce;
+  final ValueListenable<int>? scrollToTopSignal;
 
   @override
   State<TimelineAndRecurringTab> createState() =>
@@ -42,6 +45,21 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
   final Map<String, bool> _monthGroupExpanded = <String, bool>{};
   final Map<String, bool> _dateGroupExpanded = <String, bool>{};
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _timelineScrollCtrl = ScrollController();
+  final ScrollController _recurringScrollCtrl = ScrollController();
+
+  void _handleScrollToTop() {
+    final ctrl =
+        _segmentIndex == 0 ? _timelineScrollCtrl : _recurringScrollCtrl;
+    if (!mounted || !ctrl.hasClients || ctrl.offset <= 0) return;
+    ctrl.animateTo(
+      0,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   bool _isMonthExpanded(String monthKey, bool hasActiveFilter) {
     return _monthGroupExpanded[monthKey] ??
@@ -79,11 +97,16 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
       _targetFilter = 'PROJECT:${widget.externalProjectFilter}';
       _segmentIndex = 0;
     }
+    widget.scrollToTopSignal?.addListener(_handleScrollToTop);
   }
 
   @override
   void didUpdateWidget(covariant TimelineAndRecurringTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.scrollToTopSignal != widget.scrollToTopSignal) {
+      oldWidget.scrollToTopSignal?.removeListener(_handleScrollToTop);
+      widget.scrollToTopSignal?.addListener(_handleScrollToTop);
+    }
     if (widget.selectedMonth != oldWidget.selectedMonth) {
       _monthGroupExpanded.clear();
     }
@@ -98,6 +121,9 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
 
   @override
   void dispose() {
+    widget.scrollToTopSignal?.removeListener(_handleScrollToTop);
+    _timelineScrollCtrl.dispose();
+    _recurringScrollCtrl.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -268,6 +294,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                 : RecurringRulesView(
                     engine: widget.engine,
                     onEngineChanged: widget.onEngineChanged,
+                    scrollController: _recurringScrollCtrl,
                   ),
           ),
         ],
@@ -385,6 +412,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
     const tabularFigures = <FontFeature>[FontFeature.tabularFigures()];
 
     return CustomScrollView(
+      controller: _timelineScrollCtrl,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: <Widget>[
         SliverPadding(

@@ -259,21 +259,19 @@ void main() {
     var appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
     final materialMonetPrimary = appWidget.theme!.colorScheme.primary;
     expect(
-      appWidget.theme!.extension<LedgerUiStyleTheme>()?.isCupertino,
-      isFalse,
-    );
-    expect(
-      appWidget.theme!.extension<MorphNavThemeData>()?.style,
+      appWidget.theme!.extension<MorphThemeData>()?.style,
       MorphUiStyle.material,
     );
     expect(
-      appWidget.theme!.extension<MorphNavThemeData>()?.scrollBehavior,
-      MorphNavScrollBehavior.compact,
-    );
-    expect(
-      appWidget.theme!.extension<MorphNavThemeData>()?.useSuperellipse,
+      appWidget.theme!.extension<MorphThemeData>()?.useSuperellipse,
       isTrue,
     );
+    final resolvedMaterialNav = MorphNavThemeData.of(
+      tester.element(find.byType(MorphFloatingNavBar)),
+    );
+    expect(resolvedMaterialNav.style, MorphUiStyle.material);
+    expect(resolvedMaterialNav.scrollBehavior, MorphNavScrollBehavior.compact);
+    expect(resolvedMaterialNav.useSuperellipse, isTrue);
 
     await tester.tap(find.text('预算与专项'));
     await tester.pumpAndSettle();
@@ -296,16 +294,20 @@ void main() {
     expect(appWidget.theme!.platform, TargetPlatform.iOS);
     expect(appWidget.theme!.splashFactory, NoSplash.splashFactory);
     expect(
-      appWidget.theme!.extension<LedgerUiStyleTheme>()?.isCupertino,
-      isTrue,
-    );
-    expect(
-      appWidget.theme!.extension<MorphNavThemeData>()?.style,
+      appWidget.theme!.extension<MorphThemeData>()?.style,
       MorphUiStyle.cupertino,
     );
     expect(
-      appWidget.theme!.extension<MorphNavThemeData>()?.glassEffect,
+      appWidget.theme!.extension<MorphThemeData>()?.glassEffect,
       MorphGlassEffect.shader,
+    );
+    expect(
+      appWidget.theme!.extension<MorphThemeData>()?.useSuperellipse,
+      isTrue,
+    );
+    expect(
+      appWidget.theme!.cardTheme.shape,
+      isA<RoundedSuperellipseBorder>(),
     );
     expect(
       find.byType(CupertinoSlidingSegmentedControl<String>),
@@ -317,7 +319,7 @@ void main() {
     expect(engine.cupertinoGlassEffectPreference, kGlassEffectBlur);
     appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(
-      appWidget.theme!.extension<MorphNavThemeData>()?.glassEffect,
+      appWidget.theme!.extension<MorphThemeData>()?.glassEffect,
       MorphGlassEffect.blur,
     );
 
@@ -326,7 +328,7 @@ void main() {
     expect(engine.cupertinoGlassEffectPreference, kGlassEffectShader);
     appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(
-      appWidget.theme!.extension<MorphNavThemeData>()?.glassEffect,
+      appWidget.theme!.extension<MorphThemeData>()?.glassEffect,
       MorphGlassEffect.shader,
     );
     // Switch 导航栏滚动 to 隐藏 and then 常驻, verifying live theme extension updates
@@ -363,6 +365,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AdaptiveMorphNavScaffold), findsOneWidget);
     expect(find.byType(MorphFloatingNavBar), findsOneWidget);
+    final resolvedCupertinoNav = MorphNavThemeData.of(
+      tester.element(find.byType(MorphFloatingNavBar)),
+    );
+    expect(resolvedCupertinoNav.style, MorphUiStyle.cupertino);
+    expect(resolvedCupertinoNav.glassEffect, MorphGlassEffect.shader);
+    expect(resolvedCupertinoNav.useSuperellipse, isTrue);
+    expect(resolvedCupertinoNav.scrollBehavior, MorphNavScrollBehavior.none);
     expect(
       find.descendant(
         of: find.byType(MorphFloatingNavBar),
@@ -441,7 +450,7 @@ void main() {
     expect(find.text('液态玻璃质感'), findsNothing);
     appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(
-      appWidget.theme!.extension<MorphNavThemeData>()?.style,
+      appWidget.theme!.extension<MorphThemeData>()?.style,
       MorphUiStyle.material,
     );
 
@@ -530,5 +539,77 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  testWidgets(
+      'Reselecting active tab scrolls list back to top and overview badge tracks pending actions',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    final engine = FlutterLedgerEngine();
+    final today = getLocalTodayDateStr();
+    final ym = today.substring(0, 7);
+    engine.upsertBudgetPool(
+      id: 'POOL_DAILY',
+      name: '高频饮食池',
+      poolType: 'DAILY',
+      isMonthlyBudget: true,
+    );
+    engine.setMonthlyBudget(
+      yearMonth: ym,
+      poolId: 'POOL_DAILY',
+      baseAllocation: '1500.00',
+    );
+    for (int i = 1; i <= 15; i++) {
+      engine.recordManualTransaction(
+        amount: '10.00',
+        budgetPoolId: 'POOL_DAILY',
+        merchantOrNote: '回顶测试消费 $i',
+        txDate: today,
+      );
+    }
+
+    await tester.pumpWidget(GeekLedgerApp(engine: engine));
+    await tester.pumpAndSettle();
+
+    // Pending overview badge starts hidden, then appears when a recurring rule is due
+    final badgeFinder =
+        find.byKey(const ValueKey<String>('overview_pending_badge'));
+    expect(badgeFinder, findsNothing);
+
+    final rule = engine.upsertRecurringRule(
+      title: '校园网月费',
+      cronCycle: 'MONTHLY',
+      triggerDay: 1,
+      currency: 'CNY',
+      amount: '30.00',
+      budgetPoolId: 'POOL_DAILY',
+    );
+    await tester.pumpAndSettle();
+    expect(badgeFinder, findsOneWidget);
+    expect(
+      find.descendant(of: badgeFinder, matching: find.text('1')),
+      findsOneWidget,
+    );
+
+    // Dismissing the rule clears the pending badge reactively
+    engine.dismissRecurringRule(rule['id'] as int);
+    await tester.pumpAndSettle();
+    expect(badgeFinder, findsNothing);
+
+    // Navigate to Timeline, scroll down into compact mode, and reselect active tab to scroll to top
+    await tester.tap(find.text('流水与周期'));
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -180));
+    await tester.pumpAndSettle();
+
+    final scrollView =
+        tester.widget<CustomScrollView>(find.byType(CustomScrollView));
+    expect(scrollView.controller, isNotNull);
+    expect(scrollView.controller!.offset, greaterThan(0));
+
+    await tester.tap(find.byIcon(Icons.receipt_long));
+    await tester.pumpAndSettle();
+    expect(scrollView.controller!.offset, equals(0.0));
   });
 }

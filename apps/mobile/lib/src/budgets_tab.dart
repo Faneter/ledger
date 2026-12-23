@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart' show MorphNavScope;
 
@@ -17,6 +18,7 @@ class BudgetsTab extends StatefulWidget {
     required this.onPullSync,
     required this.onEngineChanged,
     required this.onFilterByProject,
+    this.scrollToTopSignal,
   });
 
   final FlutterLedgerEngine engine;
@@ -24,6 +26,7 @@ class BudgetsTab extends StatefulWidget {
   final Future<void> Function() onPullSync;
   final VoidCallback onEngineChanged;
   final void Function(String tagId) onFilterByProject;
+  final ValueListenable<int>? scrollToTopSignal;
 
   @override
   State<BudgetsTab> createState() => _BudgetsTabState();
@@ -31,6 +34,43 @@ class BudgetsTab extends StatefulWidget {
 
 class _BudgetsTabState extends State<BudgetsTab> {
   int _segmentIndex = 0; // 0 = 月度预算池, 1 = 专项预算
+  final ScrollController _poolsScrollCtrl = ScrollController();
+  final ScrollController _projectsScrollCtrl = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.scrollToTopSignal?.addListener(_handleScrollToTop);
+  }
+
+  @override
+  void didUpdateWidget(covariant BudgetsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scrollToTopSignal != widget.scrollToTopSignal) {
+      oldWidget.scrollToTopSignal?.removeListener(_handleScrollToTop);
+      widget.scrollToTopSignal?.addListener(_handleScrollToTop);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.scrollToTopSignal?.removeListener(_handleScrollToTop);
+    _poolsScrollCtrl.dispose();
+    _projectsScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _handleScrollToTop() {
+    final ctrl = _segmentIndex == 0 ? _poolsScrollCtrl : _projectsScrollCtrl;
+    if (!mounted || !ctrl.hasClients || ctrl.offset <= 0) return;
+    ctrl.animateTo(
+      0,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   Future<void> _openPoolEditorDialog(
     BuildContext context, {
@@ -134,6 +174,7 @@ class _BudgetsTabState extends State<BudgetsTab> {
           Expanded(
             child: _segmentIndex == 0
                 ? ListView(
+                    controller: _poolsScrollCtrl,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.fromLTRB(
                       16,
@@ -177,6 +218,7 @@ class _BudgetsTabState extends State<BudgetsTab> {
                     ],
                   )
                 : ListView(
+                    controller: _projectsScrollCtrl,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.fromLTRB(
                       16,

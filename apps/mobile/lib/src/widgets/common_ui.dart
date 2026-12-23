@@ -256,7 +256,7 @@ class LedgerSegmentOption<T> {
 }
 
 /// Switches between Material [SegmentedButton] and iOS [CupertinoSlidingSegmentedControl]
-/// based on the active [LedgerUiStyleTheme].
+/// based on the active [MorphThemeData].
 class AdaptiveSegmentedControl<T extends Object> extends StatelessWidget {
   const AdaptiveSegmentedControl({
     super.key,

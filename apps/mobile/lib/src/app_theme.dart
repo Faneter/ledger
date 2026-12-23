@@ -6,7 +6,10 @@ import 'package:morph_ui/morph_ui.dart'
         MorphGlassEffect,
         MorphNavScrollBehavior,
         MorphNavThemeData,
-        MorphUiStyle;
+        MorphThemeData,
+        MorphThemePresets,
+        MorphUiStyle,
+        isMorphCupertino;
 
 const String kUiStyleMaterial = 'material';
 const String kUiStyleCupertino = 'cupertino';
@@ -22,46 +25,8 @@ const Color kMaterialDefaultSeedColor = Color(0xFF0F766E);
 const Color kCupertinoLightAccentColor = Color(0xFF007AFF);
 const Color kCupertinoDarkAccentColor = Color(0xFF0A84FF);
 
-/// Theme extension exposing the active design language (`material` or `cupertino`).
-@immutable
-class LedgerUiStyleTheme extends ThemeExtension<LedgerUiStyleTheme> {
-  const LedgerUiStyleTheme({required this.uiStyle});
-
-  final String uiStyle;
-
-  bool get isCupertino => uiStyle == kUiStyleCupertino;
-
-  static LedgerUiStyleTheme of(BuildContext context) {
-    return Theme.of(context).extension<LedgerUiStyleTheme>() ??
-        const LedgerUiStyleTheme(uiStyle: kUiStyleMaterial);
-  }
-
-  @override
-  LedgerUiStyleTheme copyWith({String? uiStyle}) {
-    return LedgerUiStyleTheme(uiStyle: uiStyle ?? this.uiStyle);
-  }
-
-  @override
-  LedgerUiStyleTheme lerp(
-    covariant ThemeExtension<LedgerUiStyleTheme>? other,
-    double t,
-  ) {
-    if (other is! LedgerUiStyleTheme) return this;
-    return t < 0.5 ? this : other;
-  }
-
-  @override
-  bool operator ==(Object other) {
-    if (identical(this, other)) return true;
-    return other is LedgerUiStyleTheme && other.uiStyle == uiStyle;
-  }
-
-  @override
-  int get hashCode => uiStyle.hashCode;
-}
-
 bool isCupertinoUi(BuildContext context) {
-  return LedgerUiStyleTheme.of(context).isCupertino;
+  return isMorphCupertino(context);
 }
 
 Color resolveThemeSeedColor({
@@ -120,23 +85,25 @@ ThemeData buildLedgerTheme({
   );
 
   if (uiStyle != kUiStyleCupertino) {
+    const morphTheme = MorphThemeData(
+      style: MorphUiStyle.material,
+      useSuperellipse: true,
+    );
     return ThemeData(
       colorScheme: baseScheme,
       useMaterial3: true,
       cardTheme: CardThemeData(
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(morphTheme.cardRadius),
           side: BorderSide(
             color: baseScheme.outlineVariant.withValues(alpha: 0.45),
           ),
         ),
       ),
       extensions: <ThemeExtension<dynamic>>[
-        const LedgerUiStyleTheme(uiStyle: kUiStyleMaterial),
+        morphTheme,
         MorphNavThemeData(
-          style: MorphUiStyle.material,
-          useSuperellipse: true,
           scrollBehavior: resolvedScrollBehavior,
         ),
       ],
@@ -145,6 +112,26 @@ ThemeData buildLedgerTheme({
 
   final isDark = brightness == Brightness.dark;
   final useDynamicSeed = useMonet && monetSeedArgb != null;
+  final morphTheme = MorphThemeData(
+    style: MorphUiStyle.cupertino,
+    glassEffect: resolveGlassEffect(cupertinoGlassEffect),
+    useSuperellipse: true,
+  );
+  final pageTransitionsTheme = PageTransitionsTheme(
+    builders: <TargetPlatform, PageTransitionsBuilder>{
+      for (final TargetPlatform p in TargetPlatform.values)
+        p: const CupertinoPageTransitionsBuilder(),
+    },
+  );
+  final cupertinoBase = MorphThemePresets.applyCupertinoDefaults(
+    ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: baseScheme,
+    ),
+    morphTheme: morphTheme,
+    pageTransitionsTheme: pageTransitionsTheme,
+  );
   final scheme = baseScheme.copyWith(
     primary: useDynamicSeed
         ? baseScheme.primary
@@ -177,26 +164,16 @@ ThemeData buildLedgerTheme({
     ),
   );
 
-  return ThemeData(
+  return cupertinoBase.copyWith(
     platform: TargetPlatform.iOS,
     colorScheme: scheme,
-    useMaterial3: true,
     scaffoldBackgroundColor: scheme.surface,
-    splashFactory: NoSplash.splashFactory,
-    highlightColor: Colors.transparent,
-    hoverColor: Colors.transparent,
     cupertinoOverrideTheme: CupertinoThemeData(
       brightness: brightness,
       primaryColor: scheme.primary,
       barBackgroundColor:
           isDark ? const Color(0xCC1C1C1E) : const Color(0xCCF9F9F9),
       scaffoldBackgroundColor: scheme.surface,
-    ),
-    pageTransitionsTheme: PageTransitionsTheme(
-      builders: <TargetPlatform, PageTransitionsBuilder>{
-        for (final TargetPlatform p in TargetPlatform.values)
-          p: const CupertinoPageTransitionsBuilder(),
-      },
     ),
     appBarTheme: AppBarTheme(
       centerTitle: true,
@@ -208,7 +185,7 @@ ThemeData buildLedgerTheme({
       shape: Border(
         bottom: BorderSide(
           color: scheme.outlineVariant.withValues(alpha: 0.45),
-          width: 0.5,
+          width: morphTheme.hairlineWidth,
         ),
       ),
     ),
@@ -216,31 +193,28 @@ ThemeData buildLedgerTheme({
       color: scheme.surfaceContainerLow,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: BorderRadius.circular(morphTheme.cardRadius),
         side: BorderSide(
           color: scheme.outlineVariant.withValues(alpha: isDark ? 0.35 : 0.25),
-          width: 0.5,
+          width: morphTheme.hairlineWidth,
         ),
       ),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: scheme.surfaceContainerLow,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: BorderRadius.circular(morphTheme.dialogRadius),
       ),
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: scheme.surfaceContainerLow,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      shape: RoundedSuperellipseBorder(
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(morphTheme.sheetRadius)),
       ),
-    ),
-    dividerTheme: DividerThemeData(
-      color: scheme.outlineVariant.withValues(alpha: 0.45),
-      thickness: 0.5,
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -273,16 +247,13 @@ ThemeData buildLedgerTheme({
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+      shape: RoundedSuperellipseBorder(
+        borderRadius: BorderRadius.circular(morphTheme.cardRadius),
       ),
     ),
     extensions: <ThemeExtension<dynamic>>[
-      const LedgerUiStyleTheme(uiStyle: kUiStyleCupertino),
+      morphTheme,
       MorphNavThemeData(
-        style: MorphUiStyle.cupertino,
-        glassEffect: resolveGlassEffect(cupertinoGlassEffect),
-        useSuperellipse: true,
         scrollBehavior: resolvedScrollBehavior,
       ),
     ],

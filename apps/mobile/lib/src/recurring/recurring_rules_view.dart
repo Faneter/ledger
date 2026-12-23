@@ -12,10 +12,12 @@ class RecurringRulesView extends StatefulWidget {
     super.key,
     required this.engine,
     required this.onEngineChanged,
+    this.scrollController,
   });
 
   final FlutterLedgerEngine engine;
   final VoidCallback onEngineChanged;
+  final ScrollController? scrollController;
 
   @override
   State<RecurringRulesView> createState() => _RecurringRulesViewState();
@@ -50,6 +52,7 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
     final engine = widget.engine;
 
     return ListView(
+      controller: widget.scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
         16,
