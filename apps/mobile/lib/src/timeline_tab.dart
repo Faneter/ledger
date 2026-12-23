@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphNavScope;
+import 'package:morph_ui/morph_ui.dart'
+    show MorphNavScope, MorphSegmentOption, MorphSegmentedControl;
 
 import 'ledger_engine.dart';
 import 'recurring/recurring_rules_view.dart';
@@ -266,26 +267,23 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: SizedBox(
-              width: double.infinity,
-              child: AdaptiveSegmentedControl<int>(
-                options: const <LedgerSegmentOption<int>>[
-                  LedgerSegmentOption<int>(
-                    value: 0,
-                    icon: Icons.receipt_long_outlined,
-                    label: '按日流水',
-                  ),
-                  LedgerSegmentOption<int>(
-                    value: 1,
-                    icon: Icons.event_repeat_outlined,
-                    label: '周期扣款',
-                  ),
-                ],
-                selectedValue: _segmentIndex,
-                onChanged: (idx) {
-                  setState(() => _segmentIndex = idx);
-                },
-              ),
+            child: MorphSegmentedControl<int>(
+              options: const <MorphSegmentOption<int>>[
+                MorphSegmentOption<int>(
+                  value: 0,
+                  icon: Icons.receipt_long_outlined,
+                  label: '按日流水',
+                ),
+                MorphSegmentOption<int>(
+                  value: 1,
+                  icon: Icons.event_repeat_outlined,
+                  label: '周期扣款',
+                ),
+              ],
+              selectedValue: _segmentIndex,
+              onChanged: (idx) {
+                setState(() => _segmentIndex = idx);
+              },
             ),
           ),
           Expanded(

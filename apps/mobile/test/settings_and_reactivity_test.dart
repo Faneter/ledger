@@ -1,7 +1,5 @@
 import 'dart:io';
 
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoSlidingSegmentedControl;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geek_ledger_mobile/main.dart';
 import 'package:geek_ledger_mobile/src/app_theme.dart';
@@ -273,9 +271,17 @@ void main() {
     expect(resolvedMaterialNav.scrollBehavior, MorphNavScrollBehavior.compact);
     expect(resolvedMaterialNav.useSuperellipse, isTrue);
 
+    expect(find.byType(MorphStatusPill), findsOneWidget);
     await tester.tap(find.text('预算与专项'));
     await tester.pumpAndSettle();
-    expect(find.byType(SegmentedButton<int>), findsOneWidget);
+    expect(find.byType(MorphSegmentedControl<int>), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(MorphSegmentedControl<int>),
+        matching: find.byType(ClipRSuperellipse),
+      ),
+      findsNothing,
+    );
 
     // 2. Open Settings and switch 设计风格 to Cupertino
     await tester.tap(find.byTooltip('设置'));
@@ -283,7 +289,7 @@ void main() {
     expect(find.text('设计风格'), findsOneWidget);
     expect(find.text('液态玻璃质感'), findsNothing);
     expect(find.text('导航栏滚动'), findsOneWidget);
-    expect(find.byType(SegmentedButton<String>), findsNWidgets(3));
+    expect(find.byType(MorphSegmentedControl<String>), findsNWidgets(3));
 
     await tester.tap(find.text('Cupertino'));
     await tester.pumpAndSettle();
@@ -310,8 +316,15 @@ void main() {
       isA<RoundedSuperellipseBorder>(),
     );
     expect(
-      find.byType(CupertinoSlidingSegmentedControl<String>),
+      find.byType(MorphSegmentedControl<String>),
       findsNWidgets(4),
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MorphSegmentedControl<String>).first,
+        matching: find.byType(ClipRSuperellipse),
+      ),
+      findsAtLeastNWidgets(1),
     );
     // Switch 液态玻璃质感 to 高斯模糊 and back to 光学折射, verifying live updates
     await tester.tap(find.text('高斯模糊'));
@@ -394,21 +407,21 @@ void main() {
       findsAtLeastNWidgets(1),
     );
     expect(
-      find.byType(CupertinoSlidingSegmentedControl<int>),
+      find.byType(MorphSegmentedControl<int>),
       findsOneWidget,
     );
 
     await tester.tap(find.text('流水与周期'));
     await tester.pumpAndSettle();
     expect(
-      find.byType(CupertinoSlidingSegmentedControl<int>),
+      find.byType(MorphSegmentedControl<int>),
       findsOneWidget,
     );
 
     await tester.tap(find.byTooltip('记一笔'));
     await tester.pumpAndSettle();
     expect(
-      find.byType(CupertinoSlidingSegmentedControl<String>),
+      find.byType(MorphSegmentedControl<String>),
       findsOneWidget,
     );
     // Close bottom sheet
@@ -443,7 +456,7 @@ void main() {
     expect(reloaded.navScrollBehaviorPreference, kNavScrollCompact);
     expect(reloaded.cupertinoGlassEffectPreference, kGlassEffectShader);
 
-    // 5. Switch back to Material and verify tonal MorphFloatingNavBar (no blur) + SegmentedButton return
+    // 5. Switch back to Material and verify tonal MorphFloatingNavBar (no blur) + MorphSegmentedControl return
     await tester.tap(find.text('Material'));
     await tester.pumpAndSettle();
     expect(engine.uiStylePreference, kUiStyleMaterial);
@@ -465,7 +478,14 @@ void main() {
       ),
       findsNothing,
     );
-    expect(find.byType(SegmentedButton<int>), findsOneWidget);
+    expect(find.byType(MorphSegmentedControl<int>), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(MorphSegmentedControl<int>),
+        matching: find.byType(ClipRSuperellipse),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets(

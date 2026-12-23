@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphSegmentOption, MorphSegmentedControl;
 
 import '../ledger_engine.dart';
 import '../widgets/common_ui.dart';
@@ -50,14 +52,14 @@ class VisualRecordForm extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        AdaptiveSegmentedControl<String>(
-          options: const <LedgerSegmentOption<String>>[
-            LedgerSegmentOption<String>(
+        MorphSegmentedControl<String>(
+          options: const <MorphSegmentOption<String>>[
+            MorphSegmentOption<String>(
               value: 'EXPENSE',
               icon: Icons.trending_down,
               label: '支出',
             ),
-            LedgerSegmentOption<String>(
+            MorphSegmentOption<String>(
               value: 'INCOME',
               icon: Icons.trending_up,
               label: '收入',

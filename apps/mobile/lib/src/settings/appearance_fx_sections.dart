@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphSegmentOption, MorphSegmentedControl;
 
 import '../app_theme.dart';
 import '../ledger_engine.dart';
@@ -58,21 +60,21 @@ class AppearanceSettingsSection extends StatelessWidget {
                       ),
                 ),
                 const SizedBox(height: 8),
-                AdaptiveSegmentedControl<String>(
+                MorphSegmentedControl<String>(
                   showSelectedIcon: false,
                   iconSize: 17,
-                  options: const <LedgerSegmentOption<String>>[
-                    LedgerSegmentOption<String>(
+                  options: const <MorphSegmentOption<String>>[
+                    MorphSegmentOption<String>(
                       value: 'system',
                       icon: Icons.brightness_auto_outlined,
                       label: '跟随系统',
                     ),
-                    LedgerSegmentOption<String>(
+                    MorphSegmentOption<String>(
                       value: 'light',
                       icon: Icons.light_mode_outlined,
                       label: '浅色',
                     ),
-                    LedgerSegmentOption<String>(
+                    MorphSegmentOption<String>(
                       value: 'dark',
                       icon: Icons.dark_mode_outlined,
                       label: '深色',
@@ -93,16 +95,16 @@ class AppearanceSettingsSection extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 8),
-                AdaptiveSegmentedControl<String>(
+                MorphSegmentedControl<String>(
                   showSelectedIcon: false,
                   iconSize: 17,
-                  options: const <LedgerSegmentOption<String>>[
-                    LedgerSegmentOption<String>(
+                  options: const <MorphSegmentOption<String>>[
+                    MorphSegmentOption<String>(
                       value: kUiStyleMaterial,
                       icon: Icons.android_outlined,
                       label: 'Material',
                     ),
-                    LedgerSegmentOption<String>(
+                    MorphSegmentOption<String>(
                       value: kUiStyleCupertino,
                       icon: Icons.phone_iphone_outlined,
                       label: 'Cupertino',
@@ -124,16 +126,16 @@ class AppearanceSettingsSection extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  AdaptiveSegmentedControl<String>(
+                  MorphSegmentedControl<String>(
                     showSelectedIcon: false,
                     iconSize: 17,
-                    options: const <LedgerSegmentOption<String>>[
-                      LedgerSegmentOption<String>(
+                    options: const <MorphSegmentOption<String>>[
+                      MorphSegmentOption<String>(
                         value: kGlassEffectShader,
                         icon: Icons.auto_awesome_outlined,
                         label: '光学折射',
                       ),
-                      LedgerSegmentOption<String>(
+                      MorphSegmentOption<String>(
                         value: kGlassEffectBlur,
                         icon: Icons.blur_on_outlined,
                         label: '高斯模糊',
@@ -157,21 +159,21 @@ class AppearanceSettingsSection extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 8),
-                AdaptiveSegmentedControl<String>(
+                MorphSegmentedControl<String>(
                   showSelectedIcon: false,
                   iconSize: 17,
-                  options: const <LedgerSegmentOption<String>>[
-                    LedgerSegmentOption<String>(
+                  options: const <MorphSegmentOption<String>>[
+                    MorphSegmentOption<String>(
                       value: kNavScrollNone,
                       icon: Icons.push_pin_outlined,
                       label: '常驻',
                     ),
-                    LedgerSegmentOption<String>(
+                    MorphSegmentOption<String>(
                       value: kNavScrollCompact,
                       icon: Icons.unfold_less_outlined,
                       label: '精简',
                     ),
-                    LedgerSegmentOption<String>(
+                    MorphSegmentOption<String>(
                       value: kNavScrollHide,
                       icon: Icons.visibility_off_outlined,
                       label: '隐藏',

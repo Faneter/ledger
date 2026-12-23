@@ -1,8 +1,5 @@
-import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoSlidingSegmentedControl;
 import 'package:material_ui/material_ui.dart';
-
-import '../app_theme.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphPill, MorphPillSize;
 
 /// Compact rounded badge/pill shared across timeline, budgets, and preview cards.
 class LedgerBadge extends StatelessWidget {
@@ -29,20 +26,17 @@ class LedgerBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return MorphPill(
+      label: label,
+      size: MorphPillSize.compact,
+      backgroundColor: backgroundColor,
+      foregroundColor: foregroundColor,
+      showBorder: false,
       padding: padding,
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(borderRadius),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          color: foregroundColor,
-          fontFeatures: fontFeatures,
-        ),
+      textStyle: TextStyle(
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+        fontFeatures: fontFeatures,
       ),
     );
   }
@@ -242,119 +236,3 @@ class CurrencyDropdownField extends StatelessWidget {
   }
 }
 
-/// Option descriptor shared by [AdaptiveSegmentedControl].
-class LedgerSegmentOption<T> {
-  const LedgerSegmentOption({
-    required this.value,
-    required this.label,
-    this.icon,
-  });
-
-  final T value;
-  final String label;
-  final IconData? icon;
-}
-
-/// Switches between Material [SegmentedButton] and iOS [CupertinoSlidingSegmentedControl]
-/// based on the active [MorphThemeData].
-class AdaptiveSegmentedControl<T extends Object> extends StatelessWidget {
-  const AdaptiveSegmentedControl({
-    super.key,
-    required this.options,
-    required this.selectedValue,
-    required this.onChanged,
-    this.showSelectedIcon = true,
-    this.iconSize = 18,
-  });
-
-  final List<LedgerSegmentOption<T>> options;
-  final T selectedValue;
-  final ValueChanged<T> onChanged;
-  final bool showSelectedIcon;
-  final double iconSize;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!isCupertinoUi(context)) {
-      return SegmentedButton<T>(
-        showSelectedIcon: showSelectedIcon,
-        segments: options
-            .map(
-              (option) => ButtonSegment<T>(
-                value: option.value,
-                icon: option.icon != null
-                    ? Icon(option.icon, size: iconSize)
-                    : null,
-                label: Text(option.label),
-              ),
-            )
-            .toList(),
-        selected: <T>{selectedValue},
-        onSelectionChanged: (sel) {
-          if (sel.isNotEmpty) {
-            onChanged(sel.first);
-          }
-        },
-      );
-    }
-
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
-    final trackColor =
-        isDark ? const Color(0x3D767680) : const Color(0x1F767680);
-    final thumbColor = isDark ? const Color(0xFF636366) : Colors.white;
-
-    return SizedBox(
-      width: double.infinity,
-      child: CupertinoSlidingSegmentedControl<T>(
-        groupValue: selectedValue,
-        backgroundColor: trackColor,
-        thumbColor: thumbColor,
-        children: <T, Widget>{
-          for (final LedgerSegmentOption<T> option in options)
-            option.value: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  if (option.icon != null) ...<Widget>[
-                    Icon(
-                      option.icon,
-                      size: iconSize > 16 ? 16 : iconSize,
-                      color: option.value == selectedValue
-                          ? cs.onSurface
-                          : cs.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  Flexible(
-                    child: Text(
-                      option.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: option.value == selectedValue
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: option.value == selectedValue
-                            ? cs.onSurface
-                            : cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-        },
-        onValueChanged: (value) {
-          if (value != null && value != selectedValue) {
-            onChanged(value);
-          }
-        },
-      ),
-    );
-  }
-}

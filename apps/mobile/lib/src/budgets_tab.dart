@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphNavScope;
+import 'package:morph_ui/morph_ui.dart'
+    show MorphNavScope, MorphSegmentOption, MorphSegmentedControl;
 
 import 'ledger_engine.dart';
 import 'overview/pool_editor_dialog.dart';
@@ -149,26 +150,23 @@ class _BudgetsTabState extends State<BudgetsTab> {
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: SizedBox(
-              width: double.infinity,
-              child: AdaptiveSegmentedControl<int>(
-                options: const <LedgerSegmentOption<int>>[
-                  LedgerSegmentOption<int>(
-                    value: 0,
-                    icon: Icons.account_balance_wallet_outlined,
-                    label: '月度预算池',
-                  ),
-                  LedgerSegmentOption<int>(
-                    value: 1,
-                    icon: Icons.flag_outlined,
-                    label: '专项预算',
-                  ),
-                ],
-                selectedValue: _segmentIndex,
-                onChanged: (idx) {
-                  setState(() => _segmentIndex = idx);
-                },
-              ),
+            child: MorphSegmentedControl<int>(
+              options: const <MorphSegmentOption<int>>[
+                MorphSegmentOption<int>(
+                  value: 0,
+                  icon: Icons.account_balance_wallet_outlined,
+                  label: '月度预算池',
+                ),
+                MorphSegmentOption<int>(
+                  value: 1,
+                  icon: Icons.flag_outlined,
+                  label: '专项预算',
+                ),
+              ],
+              selectedValue: _segmentIndex,
+              onChanged: (idx) {
+                setState(() => _segmentIndex = idx);
+              },
             ),
           ),
           Expanded(

@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphSegmentOption, MorphSegmentedControl;
 
 import 'ledger_engine.dart';
 import 'quick_record/dsl_accessory_bar.dart';
 import 'quick_record/dsl_preview_card.dart';
 import 'quick_record/visual_record_form.dart';
 import 'ui_helpers.dart';
-import 'widgets/common_ui.dart';
 
 /// Opens the mobile "Geek Formula & Visual Record" bottom sheet.
 /// Returns the created transaction map when submitted, or `null` if dismissed.
@@ -307,15 +308,16 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
               child: Row(
                 children: <Widget>[
                   Expanded(
-                    child: AdaptiveSegmentedControl<String>(
+                    child: MorphSegmentedControl<String>(
+                      compact: true,
                       showSelectedIcon: false,
-                      options: const <LedgerSegmentOption<String>>[
-                        LedgerSegmentOption<String>(
+                      options: const <MorphSegmentOption<String>>[
+                        MorphSegmentOption<String>(
                           value: 'dsl',
                           icon: Icons.bolt_outlined,
                           label: '极速算式',
                         ),
-                        LedgerSegmentOption<String>(
+                        MorphSegmentOption<String>(
                           value: 'visual',
                           icon: Icons.edit_note_outlined,
                           label: '可视化表单',
