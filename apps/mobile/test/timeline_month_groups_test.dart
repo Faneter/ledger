@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geek_ledger_mobile/main.dart';
+import 'package:geek_ledger_mobile/src/app_theme.dart' show kUiStyleCupertino;
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
 import 'package:geek_ledger_mobile/src/timeline/transaction_card.dart';
 import 'package:geek_ledger_mobile/src/timeline_tab.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphCollapsibleHeader;
 
 import 'test_helpers.dart';
 
@@ -217,6 +219,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(prev1MonthFinder, findsOneWidget);
     expect(prev2MonthFinder, findsOneWidget);
+    final prev1HeaderInitial =
+        tester.widget<MorphCollapsibleHeader>(prev1MonthFinder);
+    expect(prev1HeaderInitial.expanded, isFalse);
+    expect(prev1HeaderInitial.highlighted, isFalse);
     expect(find.text(prev1DateHeader), findsNothing);
     expect(find.text('上月外币冻结单'), findsNothing);
     expect(find.text('前月历史_0'), findsNothing);
@@ -245,6 +251,11 @@ void main() {
     // Toggle prevYm1 month -> expands its date header (card still collapsed), then tap date header
     await tester.tap(prev1MonthFinder);
     await tester.pumpAndSettle();
+    expect(
+      tester.widget<MorphCollapsibleHeader>(prev1MonthFinder).expanded,
+      isTrue,
+    );
+    expect(find.byType(MorphCollapsibleHeader), findsAtLeastNWidgets(2));
     expect(find.text(prev1DateHeader), findsOneWidget);
     expect(find.text('上月外币冻结单'), findsNothing);
 
@@ -265,6 +276,10 @@ void main() {
     );
     await tester.tap(prev1MonthFinder);
     await tester.pumpAndSettle();
+    expect(
+      tester.widget<MorphCollapsibleHeader>(prev1MonthFinder).expanded,
+      isFalse,
+    );
     expect(find.text(prev1DateHeader), findsNothing);
 
     // Switch top AppBar month picker to prevYm1 -> prevYm1 expands and currentYm collapses
@@ -277,6 +292,10 @@ void main() {
     await tester.tap(find.text('${prevDt1.month}月'));
     await tester.pumpAndSettle();
 
+    final prev1HeaderSelected =
+        tester.widget<MorphCollapsibleHeader>(prev1MonthFinder);
+    expect(prev1HeaderSelected.highlighted, isTrue);
+    expect(prev1HeaderSelected.expanded, isTrue);
     expect(find.text(prev1DateHeader), findsOneWidget);
     expect(find.text(todayDateHeader), findsNothing);
   });
@@ -364,5 +383,64 @@ void main() {
       ),
     );
     expect(normalCardWidget.shape, isNull);
+  });
+
+  testWidgets(
+      'Cupertino timeline renders MorphCollapsibleHeader with ClipRSuperellipse and expands cleanly',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    final engine = FlutterLedgerEngine(seedDemoData: true);
+    engine.updateAppearanceSettings(uiStyle: kUiStyleCupertino);
+    final todayStr = getLocalTodayDateStr();
+    final todayDt = DateTime.parse(todayStr);
+    final prevDt1 = DateTime(todayDt.year, todayDt.month - 1, 14);
+    final prevYm1 = formatYm(prevDt1);
+
+    engine.recordManualTransaction(
+      amount: '18.00',
+      budgetPoolId: 'POOL_DAILY',
+      merchantOrNote: '苹果风格当月午餐',
+      txDate: todayStr,
+    );
+    engine.recordManualTransaction(
+      amount: '42.00',
+      budgetPoolId: 'POOL_DAILY',
+      merchantOrNote: '苹果风格上月书店',
+      txDate: formatYmd(prevDt1),
+    );
+
+    await tester.pumpWidget(GeekLedgerApp(engine: engine));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('流水与周期'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final prev1MonthFinder =
+        find.byKey(ValueKey<String>('month_group_$prevYm1'));
+    expect(prev1MonthFinder, findsOneWidget);
+    expect(
+      find.descendant(
+        of: prev1MonthFinder,
+        matching: find.byType(ClipRSuperellipse),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('苹果风格上月书店'), findsNothing);
+
+    await tester.tap(prev1MonthFinder);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.widget<MorphCollapsibleHeader>(prev1MonthFinder).expanded,
+      isTrue,
+    );
+    final prev1DateHeader = formatDateGroupHeader(prevDt1, 1);
+    expect(find.text(prev1DateHeader), findsOneWidget);
+
+    await tester.tap(find.text(prev1DateHeader));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('苹果风格上月书店'), findsOneWidget);
   });
 }

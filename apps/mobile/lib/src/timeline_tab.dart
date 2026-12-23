@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
+        MorphCollapsibleHeader,
         MorphEmptyState,
         MorphNavScope,
         MorphSegmentOption,
@@ -618,87 +619,56 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                   );
                   return Padding(
                     padding: EdgeInsets.fromLTRB(0, index == 0 ? 0 : 10, 0, 6),
-                    child: Material(
-                      color: cs.surfaceContainerHighest.withValues(
-                        alpha: isSelectedMonth ? 0.72 : 0.45,
+                    child: MorphCollapsibleHeader(
+                      key: ValueKey<String>('month_group_${entry.monthKey}'),
+                      expanded: isMonthExpanded,
+                      highlighted: isSelectedMonth,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 9,
                       ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: isSelectedMonth
-                            ? BorderSide(
-                                color: cs.primary.withValues(alpha: 0.28),
-                              )
-                            : BorderSide.none,
-                      ),
-                      child: InkWell(
-                        key: ValueKey<String>('month_group_${entry.monthKey}'),
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () {
-                          setState(() {
-                            _monthGroupExpanded[entry.monthKey] =
-                                !isMonthExpanded;
-                          });
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 9,
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              Icon(
-                                isMonthExpanded
-                                    ? Icons.expand_more_rounded
-                                    : Icons.chevron_right_rounded,
-                                size: 20,
-                                color: isSelectedMonth
-                                    ? cs.primary
-                                    : cs.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(
-                                      summaryText,
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      style: theme.textTheme.labelLarge
-                                          ?.copyWith(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: cs.onSurface,
-                                        fontFeatures: tabularFigures,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              if (entry.pendingHoldCount > 0) ...<Widget>[
-                                const SizedBox(width: 6),
-                                LedgerBadge(
-                                  key: ValueKey<String>(
-                                    'month_pending_badge_${entry.monthKey}',
-                                  ),
-                                  label: '待清算 ${entry.pendingHoldCount}',
-                                  backgroundColor: holdBg,
-                                  foregroundColor: holdFg,
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2,
-                                  ),
-                                  fontFeatures: tabularFigures,
-                                ),
-                              ],
-                            ],
+                      borderRadius: BorderRadius.circular(12),
+                      onToggle: () {
+                        setState(() {
+                          _monthGroupExpanded[entry.monthKey] =
+                              !isMonthExpanded;
+                        });
+                      },
+                      header: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            summaryText,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: cs.onSurface,
+                              fontFeatures: tabularFigures,
+                            ),
                           ),
                         ),
                       ),
+                      badge: entry.pendingHoldCount > 0
+                          ? LedgerBadge(
+                              key: ValueKey<String>(
+                                'month_pending_badge_${entry.monthKey}',
+                              ),
+                              label: '待清算 ${entry.pendingHoldCount}',
+                              backgroundColor: holdBg,
+                              foregroundColor: holdFg,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              fontFeatures: tabularFigures,
+                            )
+                          : null,
                     ),
                   );
                 }
@@ -713,68 +683,53 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                   );
                   return Padding(
                     padding: const EdgeInsets.fromLTRB(6, 4, 0, 4),
-                    child: InkWell(
+                    child: MorphCollapsibleHeader(
+                      showSurface: false,
+                      dense: true,
+                      expanded: isExpanded,
                       borderRadius: BorderRadius.circular(10),
-                      onTap: () {
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 2,
+                        vertical: 4,
+                      ),
+                      onToggle: () {
                         setState(() {
                           _dateGroupExpanded[entry.dateStr] = !isExpanded;
                         });
                       },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 2,
-                          vertical: 4,
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            Icon(
-                              isExpanded
-                                  ? Icons.expand_more_rounded
-                                  : Icons.chevron_right_rounded,
-                              size: 18,
-                              color: cs.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 2),
-                            Expanded(
-                              child: Row(
-                                children: <Widget>[
-                                  Flexible(
-                                    child: Text(
-                                      '$label · ${entry.txs.length} 笔',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.labelMedium
-                                          ?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                        color: cs.onSurfaceVariant,
-                                        fontFeatures: tabularFigures,
-                                      ),
-                                    ),
-                                  ),
-                                  if (entry.pendingHoldCount > 0) ...<Widget>[
-                                    const SizedBox(width: 6),
-                                    Container(
-                                      width: 6,
-                                      height: 6,
-                                      decoration: BoxDecoration(
-                                        color: Colors.amber.shade700,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '净支 ¥$netText',
+                      header: Row(
+                        children: <Widget>[
+                          Flexible(
+                            child: Text(
+                              '$label · ${entry.txs.length} 笔',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelMedium?.copyWith(
                                 fontWeight: FontWeight.w600,
                                 color: cs.onSurfaceVariant,
                                 fontFeatures: tabularFigures,
                               ),
                             ),
+                          ),
+                          if (entry.pendingHoldCount > 0) ...<Widget>[
+                            const SizedBox(width: 6),
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: Colors.amber.shade700,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
                           ],
+                        ],
+                      ),
+                      trailing: Text(
+                        '净支 ¥$netText',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurfaceVariant,
+                          fontFeatures: tabularFigures,
                         ),
                       ),
                     ),
