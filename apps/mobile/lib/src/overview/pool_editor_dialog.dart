@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-
-import '../widgets/common_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphAlertDialog, MorphDialogAction;
 
 class PoolDialogResult {
   const PoolDialogResult({
@@ -64,78 +64,77 @@ class _PoolEditorDialogState extends State<PoolEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.isEdit ? '调配预算池额度' : '新增月度预算池'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            TextField(
-              controller: _nameCtrl,
-              decoration: const InputDecoration(
-                labelText: '资金池名称',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
+    return MorphAlertDialog(
+      title: widget.isEdit ? '调配预算池额度' : '新增月度预算池',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          TextField(
+            controller: _nameCtrl,
+            decoration: const InputDecoration(
+              labelText: '资金池名称',
+              border: OutlineInputBorder(),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _allocCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                labelText: '${widget.selectedMonth} 基准预算 (CNY)',
-                prefixText: '¥ ',
-                border: const OutlineInputBorder(),
-              ),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _allocCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: '${widget.selectedMonth} 基准预算 (CNY)',
+              prefixText: '¥ ',
+              border: const OutlineInputBorder(),
             ),
-            const SizedBox(height: 10),
-            DropdownButtonFormField<String>(
-              key: ValueKey<String>(_rollover),
-              initialValue: _rollover,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '跨月结余策略',
-                border: OutlineInputBorder(),
-              ),
-              items: const <DropdownMenuItem<String>>[
-                DropdownMenuItem(
-                  value: 'ACCUMULATE',
-                  child: Text('结余滚存下月'),
-                ),
-                DropdownMenuItem(
-                  value: 'RESET',
-                  child: Text('月末清零'),
-                ),
-              ],
-              onChanged: (v) {
-                if (v != null) setState(() => _rollover = v);
-              },
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            key: ValueKey<String>(_rollover),
+            initialValue: _rollover,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '跨月结余策略',
+              border: OutlineInputBorder(),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _descCtrl,
-              decoration: const InputDecoration(
-                labelText: '用途说明 (选填)',
-                border: OutlineInputBorder(),
+            items: const <DropdownMenuItem<String>>[
+              DropdownMenuItem(
+                value: 'ACCUMULATE',
+                child: Text('结余滚存下月'),
               ),
+              DropdownMenuItem(
+                value: 'RESET',
+                child: Text('月末清零'),
+              ),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _rollover = v);
+            },
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _descCtrl,
+            decoration: const InputDecoration(
+              labelText: '用途说明 (选填)',
+              border: OutlineInputBorder(),
             ),
-            DialogErrorBanner(error: _error),
-          ],
-        ),
+          ),
+        ],
       ),
-      actions: <Widget>[
-        TextButton(
+      errorMessage: _error,
+      actions: <MorphDialogAction>[
+        MorphDialogAction(
+          label: '取消',
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
         ),
-        FilledButton(
+        MorphDialogAction(
+          label: '保存',
+          isDefault: true,
           onPressed: () {
             final name = _nameCtrl.text.trim();
             if (name.isEmpty) {
@@ -159,7 +158,6 @@ class _PoolEditorDialogState extends State<PoolEditorDialog> {
               ),
             );
           },
-          child: const Text('保存'),
         ),
       ],
     );

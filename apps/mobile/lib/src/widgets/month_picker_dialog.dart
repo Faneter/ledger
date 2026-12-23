@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphAlertDialog, MorphDialogAction;
 
 import '../ledger_engine.dart';
 
@@ -37,8 +39,8 @@ class _MonthPickerDialogState extends State<MonthPickerDialog> {
     final cs = Theme.of(context).colorScheme;
     final todayYm = getLocalTodayDateStr().substring(0, 7);
 
-    return AlertDialog(
-      title: const Text('选择账单月份'),
+    return MorphAlertDialog(
+      title: '选择账单月份',
       content: SizedBox(
         width: 280,
         child: Column(
@@ -178,14 +180,14 @@ class _MonthPickerDialogState extends State<MonthPickerDialog> {
           ],
         ),
       ),
-      actions: <Widget>[
-        TextButton(
+      actions: <MorphDialogAction>[
+        MorphDialogAction(
+          label: '回到本月',
           onPressed: () => Navigator.of(context).pop(todayYm),
-          child: const Text('回到本月'),
         ),
-        TextButton(
+        MorphDialogAction(
+          label: '取消',
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
         ),
       ],
     );

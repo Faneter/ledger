@@ -1,5 +1,7 @@
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphOptionItem, showMorphOptionSheet;
 
 import 'ledger_engine.dart';
 
@@ -83,137 +85,72 @@ Future<Map<String, String?>?> showTargetPickerSheet(
   String? currentPoolId,
   String? currentProjectTagId,
   String title = '调整归属预算池 / 专项',
-}) {
-  return showModalBottomSheet<Map<String, String?>>(
+}) async {
+  final activeTags =
+      engine.projectTags.where((t) => t['is_active'] != false).toList();
+  final options = <MorphOptionItem<String>>[
+    for (final pool in engine.budgetPools)
+      MorphOptionItem<String>(
+        value: 'POOL:${pool['id']}',
+        label: pool['name'] as String,
+        subtitle: pool['description'] as String?,
+        icon: Icons.savings_outlined,
+        section: '月度预算资金池',
+      ),
+    const MorphOptionItem<String>(
+      value: 'NONE',
+      label: '暂不绑定预算池（自由流水）',
+      icon: Icons.layers_clear_outlined,
+      section: '月度预算资金池',
+    ),
+    for (final tag in activeTags)
+      MorphOptionItem<String>(
+        value: 'PROJECT:${tag['id']}',
+        label: '#${tag['name']}',
+        subtitle: tag['target_budget'] != null
+            ? '目标预算 ¥${tag['target_budget']}'
+            : null,
+        icon: Icons.flag_outlined,
+        section: '跨期专项立项',
+      ),
+  ];
+
+  final String selectedValue;
+  if (currentProjectTagId != null) {
+    selectedValue = 'PROJECT:$currentProjectTagId';
+  } else if (currentPoolId != null) {
+    selectedValue = 'POOL:$currentPoolId';
+  } else {
+    selectedValue = 'NONE';
+  }
+
+  final picked = await showMorphOptionSheet<String>(
     context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (ctx) {
-      final cs = Theme.of(ctx).colorScheme;
-      final activeTags =
-          engine.projectTags.where((t) => t['is_active'] != false).toList();
-      return SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
-          ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  title,
-                  style: Theme.of(ctx)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '月度预算资金池',
-                  style: Theme.of(ctx)
-                      .textTheme
-                      .labelMedium
-                      ?.copyWith(color: cs.onSurfaceVariant),
-                ),
-                const SizedBox(height: 6),
-                if (engine.budgetPools.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Text(
-                      '暂无月度预算池',
-                      style: Theme.of(ctx)
-                          .textTheme
-                          .bodySmall
-                          ?.copyWith(color: cs.onSurfaceVariant),
-                    ),
-                  )
-                else
-                  for (final pool in engine.budgetPools)
-                    ListTile(
-                      dense: true,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      selected: currentProjectTagId == null &&
-                          currentPoolId == pool['id'],
-                      leading: const Icon(Icons.savings_outlined),
-                      title: Text(pool['name'] as String),
-                      subtitle: pool['description'] != null
-                          ? Text(
-                              pool['description'] as String,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            )
-                          : null,
-                      trailing: currentProjectTagId == null &&
-                              currentPoolId == pool['id']
-                          ? Icon(Icons.check_circle, color: cs.primary)
-                          : null,
-                      onTap: () => Navigator.of(ctx).pop(<String, String?>{
-                        'budget_pool_id': pool['id'] as String,
-                        'project_tag_id': null,
-                      }),
-                    ),
-                ListTile(
-                  dense: true,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  selected: currentProjectTagId == null && currentPoolId == null,
-                  leading: const Icon(Icons.layers_clear_outlined),
-                  title: const Text('暂不绑定预算池（自由流水）'),
-                  trailing: currentProjectTagId == null && currentPoolId == null
-                      ? Icon(Icons.check_circle, color: cs.primary)
-                      : null,
-                  onTap: () => Navigator.of(ctx).pop(<String, String?>{
-                    'budget_pool_id': null,
-                    'project_tag_id': null,
-                  }),
-                ),
-                if (activeTags.isNotEmpty) ...<Widget>[
-                  const Divider(height: 20),
-                  Text(
-                    '跨期专项立项',
-                    style: Theme.of(ctx)
-                        .textTheme
-                        .labelMedium
-                        ?.copyWith(color: cs.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: 6),
-                  for (final tag in activeTags)
-                    ListTile(
-                      dense: true,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      selected: currentProjectTagId == tag['id'],
-                      leading: Icon(Icons.flag_outlined, color: cs.secondary),
-                      title: Text('#${tag['name']}'),
-                      subtitle: tag['target_budget'] != null
-                          ? Text('目标预算 ¥${tag['target_budget']}')
-                          : null,
-                      trailing: currentProjectTagId == tag['id']
-                          ? Icon(Icons.check_circle, color: cs.secondary)
-                          : null,
-                      onTap: () => Navigator.of(ctx).pop(<String, String?>{
-                        'budget_pool_id':
-                            engine.budgetPools.any((p) => p['id'] == 'POOL_FLEX')
-                                ? 'POOL_FLEX'
-                                : null,
-                        'project_tag_id': tag['id'] as String,
-                      }),
-                    ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      );
-    },
+    title: title,
+    selectedValue: selectedValue,
+    options: options,
+    maxHeightFactor: 0.65,
   );
+  if (picked == null) return null;
+  if (picked == 'NONE') {
+    return <String, String?>{
+      'budget_pool_id': null,
+      'project_tag_id': null,
+    };
+  }
+  if (picked.startsWith('POOL:')) {
+    return <String, String?>{
+      'budget_pool_id': picked.substring(5),
+      'project_tag_id': null,
+    };
+  }
+  return <String, String?>{
+    'budget_pool_id':
+        engine.budgetPools.any((p) => p['id'] == 'POOL_FLEX')
+            ? 'POOL_FLEX'
+            : null,
+    'project_tag_id': picked.substring(8),
+  };
 }
 
 /// Shows snackbar safely on the nearest [ScaffoldMessenger].

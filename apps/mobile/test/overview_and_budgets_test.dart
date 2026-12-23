@@ -7,6 +7,7 @@ import 'package:geek_ledger_mobile/src/overview/pool_water_card.dart';
 import 'package:geek_ledger_mobile/src/overview_tab.dart';
 import 'package:geek_ledger_mobile/src/widgets/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphAlertDialog;
 
 import 'test_helpers.dart';
 
@@ -29,7 +30,7 @@ void main() {
     expect(find.text('选择账单月份'), findsOneWidget);
     expect(
       find.descendant(
-        of: find.byType(AlertDialog),
+        of: find.byType(MorphAlertDialog),
         matching: find.byType(TextField),
       ),
       findsNothing,
@@ -53,7 +54,7 @@ void main() {
     expect(find.text('新增月度预算池'), findsOneWidget);
 
     final poolFields = find.descendant(
-      of: find.byType(AlertDialog),
+      of: find.byType(MorphAlertDialog),
       matching: find.byType(TextField),
     );
     await tester.enterText(poolFields.at(0), '夜宵专项补贴');
@@ -81,7 +82,7 @@ void main() {
     expect(find.text('关联预算池'), findsNothing);
 
     final projFields = find.descendant(
-      of: find.byType(AlertDialog),
+      of: find.byType(MorphAlertDialog),
       matching: find.byType(TextField),
     );
     await tester.enterText(projFields.at(0), '毕业旅行基金');

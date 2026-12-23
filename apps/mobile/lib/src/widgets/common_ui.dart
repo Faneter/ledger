@@ -120,33 +120,6 @@ class AccessibleProgressBar extends StatelessWidget {
   }
 }
 
-/// Renders inline form validation error text inside dialogs when [error] is non-null.
-class DialogErrorBanner extends StatelessWidget {
-  const DialogErrorBanner({
-    super.key,
-    this.error,
-    this.topSpacing = 8,
-  });
-
-  final String? error;
-  final double topSpacing;
-
-  @override
-  Widget build(BuildContext context) {
-    if (error == null) return const SizedBox.shrink();
-    return Padding(
-      padding: EdgeInsets.only(top: topSpacing),
-      child: Text(
-        error!,
-        style: TextStyle(
-          color: Theme.of(context).colorScheme.error,
-          fontSize: 12,
-        ),
-      ),
-    );
-  }
-}
-
 /// Reusable empty-state card with centered headline and optional secondary description.
 class LedgerEmptyStateCard extends StatelessWidget {
   const LedgerEmptyStateCard({

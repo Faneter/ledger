@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show showMorphDialog;
 
 import '../ledger_engine.dart';
 import '../timeline/transaction_dialogs.dart';
@@ -24,7 +25,7 @@ class ProjectsSection extends StatelessWidget {
   }) async {
     final isEdit = existing != null;
     final defaultYm = getLocalTodayDateStr().substring(0, 7);
-    final result = await showDialog<ProjectDialogResult>(
+    final result = await showMorphDialog<ProjectDialogResult>(
       context: context,
       builder: (_) => ProjectEditorDialog(
         isEdit: isEdit,

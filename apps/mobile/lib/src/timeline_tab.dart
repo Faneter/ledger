@@ -1,7 +1,11 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphNavScope, MorphSegmentOption, MorphSegmentedControl;
+    show
+        MorphNavScope,
+        MorphSegmentOption,
+        MorphSegmentedControl,
+        showMorphDialog;
 
 import 'ledger_engine.dart';
 import 'recurring/recurring_rules_view.dart';
@@ -237,7 +241,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
 
   Future<void> _openEditTransactionDialog(Map<String, dynamic> tx) async {
     final h = tx['header'] as Map<String, dynamic>;
-    final result = await showDialog<Map<String, String>>(
+    final result = await showMorphDialog<Map<String, String>>(
       context: context,
       builder: (_) => EditTransactionDialog(
         initialNote: (h['merchant_or_note'] as String?) ?? '',

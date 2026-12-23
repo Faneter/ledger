@@ -187,7 +187,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
   Future<void> _showSettleFxDialog(Map<String, dynamic> tx) async {
     final engine = widget.engine;
     final h = tx['header'] as Map<String, dynamic>;
-    final result = await showDialog<Map<String, String>>(
+    final result = await showMorphDialog<Map<String, String>>(
       context: context,
       builder: (ctx) => SettleFxDialog(
         merchantOrNote: (h['merchant_or_note'] as String?) ?? '',
@@ -283,7 +283,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     }.toList()
       ..sort((a, b) => b.compareTo(a));
 
-    final chosen = await showDialog<String>(
+    final chosen = await showMorphDialog<String>(
       context: context,
       builder: (_) => MonthPickerDialog(
         initialMonth: _selectedMonth,

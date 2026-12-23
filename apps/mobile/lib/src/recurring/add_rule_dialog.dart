@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphAlertDialog, MorphDialogAction;
 
 import '../widgets/common_ui.dart';
 
@@ -57,10 +59,9 @@ class _AddRuleDialogState extends State<AddRuleDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('新增周期性扣款规则'),
-      content: SingleChildScrollView(
-        child: Column(
+    return MorphAlertDialog(
+      title: '新增周期性扣款规则',
+      content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
@@ -162,16 +163,17 @@ class _AddRuleDialogState extends State<AddRuleDialog> {
               ],
               onChanged: (v) => setState(() => _poolId = v),
             ),
-            DialogErrorBanner(error: _error),
           ],
         ),
-      ),
-      actions: <Widget>[
-        TextButton(
+      errorMessage: _error,
+      actions: <MorphDialogAction>[
+        MorphDialogAction(
+          label: '取消',
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
         ),
-        FilledButton(
+        MorphDialogAction(
+          label: '保存规则',
+          isDefault: true,
           onPressed: () {
             final title = _titleCtrl.text.trim();
             if (title.isEmpty) {
@@ -194,7 +196,6 @@ class _AddRuleDialogState extends State<AddRuleDialog> {
               ),
             );
           },
-          child: const Text('保存规则'),
         ),
       ],
     );

@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-
-import '../widgets/common_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphAlertDialog, MorphDialogAction;
 
 class EditTransactionDialog extends StatefulWidget {
   const EditTransactionDialog({
@@ -47,10 +47,9 @@ class _EditTransactionDialogState extends State<EditTransactionDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('编辑账单明细'),
-      content: SingleChildScrollView(
-        child: Column(
+    return MorphAlertDialog(
+      title: '编辑账单明细',
+      content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
@@ -94,16 +93,17 @@ class _EditTransactionDialogState extends State<EditTransactionDialog> {
                 border: OutlineInputBorder(),
               ),
             ),
-            DialogErrorBanner(error: _error),
           ],
         ),
-      ),
-      actions: <Widget>[
-        TextButton(
+      errorMessage: _error,
+      actions: <MorphDialogAction>[
+        MorphDialogAction(
+          label: '取消',
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
         ),
-        FilledButton(
+        MorphDialogAction(
+          label: '保存重算',
+          isDefault: true,
           onPressed: () {
             final g = double.tryParse(_grossCtrl.text.trim()) ?? 0;
             if (g <= 0) {
@@ -119,7 +119,6 @@ class _EditTransactionDialogState extends State<EditTransactionDialog> {
                   : _discCtrl.text.trim(),
             });
           },
-          child: const Text('保存重算'),
         ),
       ],
     );
@@ -193,10 +192,9 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.isEdit ? '编辑专项立项' : '新增跨期独立专项预算'),
-      content: SingleChildScrollView(
-        child: Column(
+    return MorphAlertDialog(
+      title: widget.isEdit ? '编辑专项立项' : '新增跨期独立专项预算',
+      content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
@@ -257,16 +255,17 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
               value: _isActive,
               onChanged: (v) => setState(() => _isActive = v),
             ),
-            DialogErrorBanner(error: _error, topSpacing: 6),
           ],
         ),
-      ),
-      actions: <Widget>[
-        TextButton(
+      errorMessage: _error,
+      actions: <MorphDialogAction>[
+        MorphDialogAction(
+          label: '取消',
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
         ),
-        FilledButton(
+        MorphDialogAction(
+          label: '保存',
+          isDefault: true,
           onPressed: () {
             final cleanName = _nameCtrl.text.trim();
             if (cleanName.isEmpty) {
@@ -291,7 +290,6 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
               ),
             );
           },
-          child: const Text('保存'),
         ),
       ],
     );

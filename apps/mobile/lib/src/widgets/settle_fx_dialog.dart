@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphAlertDialog, MorphDialogAction;
 
 import '../ui_helpers.dart';
 
@@ -47,54 +49,52 @@ class _SettleFxDialogState extends State<SettleFxDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('万事达外币预授权清算'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              '${widget.merchantOrNote} (${widget.originalCurrency} ${widget.originalAmount})',
-              style: const TextStyle(fontWeight: FontWeight.w600),
+    return MorphAlertDialog(
+      title: '万事达外币预授权清算',
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            '${widget.merchantOrNote} (${widget.originalCurrency} ${widget.originalAmount})',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '预授权冻结: ¥${widget.holdAmountCny}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _amountCtrl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: '银行实际入账人民币金额 (CNY)',
+              prefixText: '¥ ',
+              border: OutlineInputBorder(),
             ),
-            const SizedBox(height: 4),
-            Text(
-              '预授权冻结: ¥${widget.holdAmountCny}',
-              style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _cashbackPctCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: '外币返现比例 (%)',
+              suffixText: '%',
+              border: OutlineInputBorder(),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _amountCtrl,
-              autofocus: true,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: '银行实际入账人民币金额 (CNY)',
-                prefixText: '¥ ',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _cashbackPctCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: '外币返现比例 (%)',
-                suffixText: '%',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
-      actions: <Widget>[
-        TextButton(
+      actions: <MorphDialogAction>[
+        MorphDialogAction(
+          label: '取消',
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
         ),
-        FilledButton(
+        MorphDialogAction(
+          label: '确认入账',
+          isDefault: true,
           onPressed: () {
             final amt = _amountCtrl.text.trim();
             final numAmt = double.tryParse(amt);
@@ -106,7 +106,6 @@ class _SettleFxDialogState extends State<SettleFxDialog> {
               'cashbackRate': rateStr,
             });
           },
-          child: const Text('确认入账'),
         ),
       ],
     );

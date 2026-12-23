@@ -5,6 +5,7 @@ import 'package:geek_ledger_mobile/main.dart';
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
 import 'package:geek_ledger_mobile/src/timeline/transaction_card.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphAlertDialog;
 
 import 'test_helpers.dart';
 
@@ -120,7 +121,7 @@ void main() {
     expect(find.text('新增周期性扣款规则'), findsOneWidget);
 
     final ruleFields = find.descendant(
-      of: find.byType(AlertDialog),
+      of: find.byType(MorphAlertDialog),
       matching: find.byType(TextField),
     );
     await tester.enterText(ruleFields.at(0), '校园网月租');
@@ -144,7 +145,7 @@ void main() {
     // Tap SyncStatusPill -> opens SettingsPage scrolled to Cloud Sync section (NO dialog popup)
     await tester.tap(find.textContaining('待传'));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(MorphAlertDialog), findsNothing);
     expect(find.text('云同步与服务器'), findsOneWidget);
     expect(find.text('模拟冲突演示'), findsNothing);
 
@@ -233,7 +234,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final fields = find.descendant(
-      of: find.byType(AlertDialog),
+      of: find.byType(MorphAlertDialog),
       matching: find.byType(TextField),
     );
     expect(

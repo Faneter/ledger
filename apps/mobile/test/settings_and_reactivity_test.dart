@@ -420,12 +420,27 @@ void main() {
 
     await tester.tap(find.byTooltip('记一笔'));
     await tester.pumpAndSettle();
+    expect(find.byType(MorphSheetScaffold), findsOneWidget);
     expect(
       find.byType(MorphSegmentedControl<String>),
       findsOneWidget,
     );
     // Close bottom sheet
     await tester.tapAt(const Offset(180, 40));
+    await tester.pumpAndSettle();
+
+    // Open month picker dialog in Cupertino mode and verify MorphAlertDialog + superellipse corners
+    await tester.tap(find.text(getLocalTodayDateStr().substring(0, 7)));
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphAlertDialog), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(MorphAlertDialog),
+        matching: find.byType(ClipRSuperellipse),
+      ),
+      findsAtLeastNWidgets(1),
+    );
+    await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 
     // 4. Persistence & resetToCleanState behavior (verify shader asset compiles cleanly too)

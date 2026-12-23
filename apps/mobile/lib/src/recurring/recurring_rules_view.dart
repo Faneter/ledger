@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphNavScope;
+import 'package:morph_ui/morph_ui.dart' show MorphNavScope, showMorphDialog;
 
 import '../ledger_engine.dart';
 import '../ui_helpers.dart';
@@ -25,7 +25,7 @@ class RecurringRulesView extends StatefulWidget {
 
 class _RecurringRulesViewState extends State<RecurringRulesView> {
   Future<void> _showAddRuleDialog() async {
-    final res = await showDialog<AddRuleResult>(
+    final res = await showMorphDialog<AddRuleResult>(
       context: context,
       builder: (_) => AddRuleDialog(budgetPools: widget.engine.budgetPools),
     );

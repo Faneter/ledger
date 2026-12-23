@@ -3,6 +3,7 @@ import 'package:geek_ledger_mobile/main.dart';
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
 import 'package:geek_ledger_mobile/src/overview/daily_allowance_card.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphAlertDialog;
 
 import 'test_helpers.dart';
 
@@ -170,7 +171,7 @@ void main() {
     expect(find.text('万事达外币预授权清算'), findsOneWidget);
     final dialogField = find
         .descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(MorphAlertDialog),
           matching: find.byType(TextField),
         )
         .first;

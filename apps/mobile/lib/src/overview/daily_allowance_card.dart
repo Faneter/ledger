@@ -1,6 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show
+        MorphAlertDialog,
+        MorphDialogAction,
+        MorphSheetScaffold,
+        showMorphBottomSheet,
+        showMorphDialog;
 
 import '../ui_helpers.dart';
 import '../widgets/common_ui.dart';
@@ -306,43 +313,35 @@ class MonthlyOverviewCard extends StatelessWidget {
     final savedGreenText =
         isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857);
 
-    showModalBottomSheet<void>(
+    showMorphBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                '本月已省明细',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 12),
-              _BreakdownRow(
-                label: '累计已省',
-                valueText: '¥$totalMonthSavedText',
-                valueColor: savedGreenText,
-                isBold: true,
-              ),
-              const Divider(height: 20),
-              _BreakdownRow(
-                label: '券核销 / 平台满减',
-                valueText: '¥$monthlyVoucherSavedText',
-                valueColor: cs.onSurface,
-              ),
-              const SizedBox(height: 10),
-              _BreakdownRow(
-                label: '订单直减 / 凑单返现',
-                valueText: '¥$monthlyOrderDiscountSavedText',
-                valueColor: cs.onSurface,
-              ),
-            ],
-          ),
+      builder: (ctx) => MorphSheetScaffold(
+        title: '本月已省明细',
+        contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+        body: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _BreakdownRow(
+              label: '累计已省',
+              valueText: '¥$totalMonthSavedText',
+              valueColor: savedGreenText,
+              isBold: true,
+            ),
+            const Divider(height: 20),
+            _BreakdownRow(
+              label: '券核销 / 平台满减',
+              valueText: '¥$monthlyVoucherSavedText',
+              valueColor: cs.onSurface,
+            ),
+            const SizedBox(height: 10),
+            _BreakdownRow(
+              label: '订单直减 / 凑单返现',
+              valueText: '¥$monthlyOrderDiscountSavedText',
+              valueColor: cs.onSurface,
+            ),
+          ],
         ),
       ),
     );
@@ -728,10 +727,10 @@ class TodayDecisionCard extends StatelessWidget {
         ? (parsedYesterday < 0 ? '0.00' : parsedYesterday.toStringAsFixed(2))
         : null;
 
-    showDialog<void>(
+    showMorphDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('今日生活日均口径说明'),
+      builder: (ctx) => MorphAlertDialog(
+        title: '今日生活日均口径说明',
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -768,10 +767,11 @@ class TodayDecisionCard extends StatelessWidget {
             ],
           ],
         ),
-        actions: <Widget>[
-          TextButton(
+        actions: <MorphDialogAction>[
+          MorphDialogAction(
+            label: '知道了',
+            isDefault: true,
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('知道了'),
           ),
         ],
       ),

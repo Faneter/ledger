@@ -1,6 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphSegmentOption, MorphSegmentedControl;
+    show
+        MorphDialogErrorBanner,
+        MorphSegmentOption,
+        MorphSegmentedControl,
+        MorphSheetScaffold,
+        showMorphBottomSheet;
 
 import 'ledger_engine.dart';
 import 'quick_record/dsl_accessory_bar.dart';
@@ -16,9 +21,9 @@ Future<Map<String, dynamic>?> showQuickRecordModal(
   String initialMode = 'dsl',
   String? initialDsl,
 }) {
-  return showModalBottomSheet<Map<String, dynamic>>(
+  return showMorphBottomSheet<Map<String, dynamic>>(
     context: context,
-    isScrollControlled: true,
+    maxHeightFactor: 0.88,
     useSafeArea: true,
     showDragHandle: true,
     builder: (ctx) => QuickRecordSheet(
@@ -291,125 +296,92 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final hasFooter = _errorMsg != null || _mode == 'dsl';
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.88,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            // Top bar: Title + Mode SegmentedButton
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 12, 8),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: MorphSegmentedControl<String>(
-                      compact: true,
-                      showSelectedIcon: false,
-                      options: const <MorphSegmentOption<String>>[
-                        MorphSegmentOption<String>(
-                          value: 'dsl',
-                          icon: Icons.bolt_outlined,
-                          label: '极速算式',
-                        ),
-                        MorphSegmentOption<String>(
-                          value: 'visual',
-                          icon: Icons.edit_note_outlined,
-                          label: '可视化表单',
-                        ),
-                      ],
-                      selectedValue: _mode,
-                      onChanged: (mode) {
-                        setState(() {
-                          _mode = mode;
-                          _errorMsg = null;
-                        });
-                      },
+    return MorphSheetScaffold(
+      showCloseButton: false,
+      header: MorphSegmentedControl<String>(
+        compact: true,
+        showSelectedIcon: false,
+        options: const <MorphSegmentOption<String>>[
+          MorphSegmentOption<String>(
+            value: 'dsl',
+            icon: Icons.bolt_outlined,
+            label: '极速算式',
+          ),
+          MorphSegmentOption<String>(
+            value: 'visual',
+            icon: Icons.edit_note_outlined,
+            label: '可视化表单',
+          ),
+        ],
+        selectedValue: _mode,
+        onChanged: (mode) {
+          setState(() {
+            _mode = mode;
+            _errorMsg = null;
+          });
+        },
+      ),
+      trailing: ActionChip(
+        avatar: const Icon(Icons.calendar_today_outlined, size: 15),
+        label: Text(_txDate.substring(5)),
+        onPressed: _pickDate,
+      ),
+      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      body: _mode == 'dsl'
+          ? _buildDslWorkspace(cs)
+          : VisualRecordForm(
+              engine: widget.engine,
+              txType: _txType,
+              currency: _currency,
+              targetType: _targetType,
+              targetId: _targetId,
+              amountCtrl: _amountCtrl,
+              discountCtrl: _discountCtrl,
+              holdCnyCtrl: _holdCnyCtrl,
+              fxHoldPctCtrl: _fxHoldPctCtrl,
+              fxCashbackPctCtrl: _fxCashbackPctCtrl,
+              noteCtrl: _noteCtrl,
+              onTxTypeChanged: (next) {
+                setState(() {
+                  _txType = next;
+                  _errorMsg = null;
+                });
+              },
+              onCurrencyChanged: (next) => setState(() => _currency = next),
+              onTargetChanged: (type, id) {
+                setState(() {
+                  _targetType = type;
+                  _targetId = id;
+                });
+              },
+              onSubmit: _submitVisual,
+            ),
+      footer: hasFooter
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (_errorMsg != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: MorphDialogErrorBanner(
+                      message: _errorMsg,
+                      topSpacing: 0,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  ActionChip(
-                    avatar: const Icon(Icons.calendar_today_outlined, size: 15),
-                    label: Text(_txDate.substring(5)),
-                    onPressed: _pickDate,
+                if (_mode == 'dsl')
+                  DslAccessoryBar(
+                    engine: widget.engine,
+                    showTagBar: _showTagBar,
+                    onToggleTagBar: () =>
+                        setState(() => _showTagBar = !_showTagBar),
+                    onInsertToken: _insertToken,
                   ),
-                ],
-              ),
-            ),
-
-            const Divider(height: 1),
-
-            // Scrollable workspace body
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                child: _mode == 'dsl'
-                    ? _buildDslWorkspace(cs)
-                    : VisualRecordForm(
-                        engine: widget.engine,
-                        txType: _txType,
-                        currency: _currency,
-                        targetType: _targetType,
-                        targetId: _targetId,
-                        amountCtrl: _amountCtrl,
-                        discountCtrl: _discountCtrl,
-                        holdCnyCtrl: _holdCnyCtrl,
-                        fxHoldPctCtrl: _fxHoldPctCtrl,
-                        fxCashbackPctCtrl: _fxCashbackPctCtrl,
-                        noteCtrl: _noteCtrl,
-                        onTxTypeChanged: (next) {
-                          setState(() {
-                            _txType = next;
-                            _errorMsg = null;
-                          });
-                        },
-                        onCurrencyChanged: (next) =>
-                            setState(() => _currency = next),
-                        onTargetChanged: (type, id) {
-                          setState(() {
-                            _targetType = type;
-                            _targetId = id;
-                          });
-                        },
-                        onSubmit: _submitVisual,
-                      ),
-              ),
-            ),
-
-            if (_errorMsg != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: cs.errorContainer,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    _errorMsg!,
-                    style: TextStyle(color: cs.onErrorContainer, fontSize: 12),
-                  ),
-                ),
-              ),
-
-            // Pinned Accessory Bar for DSL mode
-            if (_mode == 'dsl')
-              DslAccessoryBar(
-                engine: widget.engine,
-                showTagBar: _showTagBar,
-                onToggleTagBar: () =>
-                    setState(() => _showTagBar = !_showTagBar),
-                onInsertToken: _insertToken,
-              ),
-          ],
-        ),
-      ),
+              ],
+            )
+          : null,
     );
   }
 

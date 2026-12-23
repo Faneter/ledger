@@ -1,7 +1,11 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphNavScope, MorphSegmentOption, MorphSegmentedControl;
+    show
+        MorphNavScope,
+        MorphSegmentOption,
+        MorphSegmentedControl,
+        showMorphDialog;
 
 import 'ledger_engine.dart';
 import 'overview/pool_editor_dialog.dart';
@@ -87,7 +91,7 @@ class _BudgetsTabState extends State<BudgetsTab> {
         engine.budgetPools.where((p) => p['id'] == poolId).toList();
     final def = defList.isNotEmpty ? defList.first : null;
 
-    final result = await showDialog<PoolDialogResult>(
+    final result = await showMorphDialog<PoolDialogResult>(
       context: context,
       builder: (_) => PoolEditorDialog(
         isEdit: isEdit,
