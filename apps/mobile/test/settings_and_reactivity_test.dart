@@ -647,4 +647,96 @@ void main() {
     await tester.pumpAndSettle();
     expect(scrollView.controller!.offset, equals(0.0));
   });
+
+  testWidgets(
+      'Cupertino QuickRecordSheet keeps state across keyboard insets and places Material inside superellipse overlays (morph_ui v0.4.2)',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    addTearDown(tester.view.resetViewInsets);
+
+    final engine = FlutterLedgerEngine();
+    engine.updateAppearanceSettings(uiStyle: kUiStyleCupertino);
+    engine.upsertBudgetPool(
+      id: 'POOL_DAILY',
+      name: '高频饮食池',
+      poolType: 'DAILY',
+      isMonthlyBudget: true,
+    );
+
+    await tester.pumpWidget(GeekLedgerApp(engine: engine));
+    await tester.pumpAndSettle();
+
+    // Open QuickRecordSheet in Cupertino mode and verify Material sits inside ClipRSuperellipse
+    await tester.tap(find.byTooltip('记一笔'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphSheetScaffold), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.descendant(
+          of: find.byType(MorphSheetScaffold),
+          matching: find.byType(Material),
+        ),
+        matching: find.byType(ActionChip),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.ancestor(
+        of: find.byType(ActionChip),
+        matching: find.byType(Material),
+      ),
+      findsAtLeastNWidgets(1),
+    );
+    final sheetSuperellipse = find
+        .ancestor(
+          of: find.byType(MorphSheetScaffold),
+          matching: find.byType(ClipRSuperellipse),
+        )
+        .first;
+    expect(
+      find.descendant(
+        of: sheetSuperellipse,
+        matching: find.byType(Material),
+      ),
+      findsAtLeastNWidgets(1),
+    );
+
+    // Simulate keyboard rising -> switch to visual form -> keyboard closing: state must persist
+    tester.view.viewInsets = FakeViewPadding(
+      bottom: 300.0 * tester.view.devicePixelRatio,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('可视化表单'));
+    await tester.pumpAndSettle();
+    expect(find.text('交易金额'), findsOneWidget);
+
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(find.text('交易金额'), findsOneWidget);
+
+    // Dismiss sheet
+    await tester.tapAt(const Offset(180, 40));
+    await tester.pumpAndSettle();
+
+    // Open MonthPickerDialog in Cupertino mode and verify Material sits inside ClipRSuperellipse
+    await tester.tap(find.text(getLocalTodayDateStr().substring(0, 7)));
+    await tester.pumpAndSettle();
+    final dialogFinder = find.byType(MorphAlertDialog);
+    expect(dialogFinder, findsOneWidget);
+    final dialogSuperellipse = find.descendant(
+      of: dialogFinder,
+      matching: find.byType(ClipRSuperellipse),
+    );
+    expect(dialogSuperellipse, findsAtLeastNWidgets(1));
+    expect(
+      find.descendant(
+        of: dialogSuperellipse.first,
+        matching: find.byType(Material),
+      ),
+      findsAtLeastNWidgets(1),
+    );
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+  });
 }
