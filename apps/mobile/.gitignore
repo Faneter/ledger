@@ -13,3 +13,4 @@ doc/api/
 # Widget Preview related
 .widget_preview/
 pubspec_overrides.yaml
+pubspec.lock
