@@ -1,12 +1,13 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphGroupedSection, MorphListTile;
 
 import 'ledger_engine.dart';
 import 'platform_backup.dart';
 import 'settings/appearance_fx_sections.dart';
 import 'settings/cloud_sync_section.dart';
 import 'ui_helpers.dart';
-import 'widgets/common_ui.dart';
 
 export 'settings/sync_status_pill.dart' show SyncStatusPill;
 
@@ -327,49 +328,45 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 20),
 
           // 4. 数据备份与本地管理
-          const LedgerSectionHeader(
-            title: '数据备份与管理',
-            icon: Icons.sd_storage_outlined,
-          ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: <Widget>[
-                  OutlinedButton.icon(
-                    onPressed: _busy || engine.isOfflineMode
-                        ? null
-                        : _pushLocalOverride,
-                    icon: const Icon(Icons.cloud_upload_outlined, size: 16),
-                    label: const Text('用本机数据完整覆盖云端'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _exportBackupFile,
-                    icon: const Icon(Icons.save_alt_outlined, size: 16),
-                    label: const Text('导出 JSON 文件'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _pickAndImportBackupFile,
-                    icon: const Icon(Icons.folder_open_outlined, size: 16),
-                    label: const Text('选择 JSON 导入'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      engine.resetToCleanState(preserveAppearance: true);
-                      widget.onEngineChanged();
-                      setState(() {
-                        _syncFeedback = '已清空本地数据（0 预算池 / 0 流水）';
-                        _syncFeedbackIsError = false;
-                      });
-                    },
-                    icon: const Icon(Icons.cleaning_services_outlined, size: 16),
-                    label: const Text('清空本地数据'),
-                  ),
-                ],
+          MorphGroupedSection(
+            headerTitle: '数据备份与管理',
+            headerIcon: Icons.sd_storage_outlined,
+            children: <Widget>[
+              MorphListTile(
+                icon: Icons.cloud_upload_outlined,
+                title: '用本机数据完整覆盖云端',
+                enabled: !_busy && !engine.isOfflineMode,
+                showChevron: true,
+                onTap: _pushLocalOverride,
               ),
-            ),
+              MorphListTile(
+                icon: Icons.save_alt_outlined,
+                title: '导出 JSON 文件',
+                enabled: !_busy,
+                showChevron: true,
+                onTap: _exportBackupFile,
+              ),
+              MorphListTile(
+                icon: Icons.folder_open_outlined,
+                title: '选择 JSON 导入',
+                enabled: !_busy,
+                showChevron: true,
+                onTap: _pickAndImportBackupFile,
+              ),
+              MorphListTile(
+                icon: Icons.cleaning_services_outlined,
+                title: '清空本地数据',
+                destructive: true,
+                onTap: () {
+                  engine.resetToCleanState(preserveAppearance: true);
+                  widget.onEngineChanged();
+                  setState(() {
+                    _syncFeedback = '已清空本地数据（0 预算池 / 0 流水）';
+                    _syncFeedbackIsError = false;
+                  });
+                },
+              ),
+            ],
           ),
         ],
       ),

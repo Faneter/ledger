@@ -60,6 +60,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('外观与主题'), findsOneWidget);
     expect(find.text('外币默认参数'), findsOneWidget);
+    expect(find.byType(MorphGroupedSection), findsAtLeastNWidgets(3));
+    expect(find.byType(MorphListTile), findsAtLeastNWidgets(2));
     expect(find.text('已从系统壁纸提取动态主题色'), findsOneWidget);
 
     // Switch theme mode to 深色
@@ -326,6 +328,13 @@ void main() {
       ),
       findsAtLeastNWidgets(1),
     );
+    expect(
+      find.descendant(
+        of: find.byType(MorphGroupedSection).first,
+        matching: find.byType(ClipRSuperellipse),
+      ),
+      findsAtLeastNWidgets(1),
+    );
     // Switch 液态玻璃质感 to 高斯模糊 and back to 光学折射, verifying live updates
     await tester.tap(find.text('高斯模糊'));
     await tester.pumpAndSettle();
@@ -413,6 +422,7 @@ void main() {
 
     await tester.tap(find.text('流水与周期'));
     await tester.pumpAndSettle();
+    expect(find.byType(MorphEmptyState), findsOneWidget);
     expect(
       find.byType(MorphSegmentedControl<int>),
       findsOneWidget,

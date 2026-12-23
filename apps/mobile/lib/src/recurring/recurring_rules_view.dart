@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphNavScope, showMorphDialog;
+import 'package:morph_ui/morph_ui.dart'
+    show MorphEmptyState, MorphNavScope, MorphSectionHeader, showMorphDialog;
 
 import '../ledger_engine.dart';
 import '../ui_helpers.dart';
-import '../widgets/common_ui.dart';
 import 'add_rule_dialog.dart';
 
 /// Recurring billing rules panel rendered inside TimelineAndRecurringTab.
@@ -61,9 +61,9 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
         MorphNavScope.bottomPaddingOf(context, extra: 24),
       ),
       children: <Widget>[
-        LedgerSectionHeader(
+        MorphSectionHeader(
           title: '周期性扣款规则 (${engine.recurringRules.length})',
-          bottomPadding: 6,
+          padding: const EdgeInsets.only(bottom: 6),
           trailing: TextButton.icon(
             onPressed: _showAddRuleDialog,
             icon: const Icon(Icons.add, size: 18),
@@ -71,7 +71,9 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
           ),
         ),
         if (engine.recurringRules.isEmpty)
-          const LedgerEmptyStateCard(
+          const MorphEmptyState(
+            compact: true,
+            icon: Icons.event_repeat_outlined,
             title: '暂无周期性扣款规则，点击右上角「新增规则」创建',
           )
         else

@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show showMorphDialog;
+import 'package:morph_ui/morph_ui.dart' show MorphEmptyState, showMorphDialog;
 
 import '../ledger_engine.dart';
 import '../timeline/transaction_dialogs.dart';
@@ -123,9 +123,10 @@ class ProjectsSection extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         if (projects.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 40),
-            child: Center(child: Text('暂无专项预算立项')),
+          const MorphEmptyState(
+            compact: true,
+            icon: Icons.flag_outlined,
+            title: '暂无专项预算立项',
           )
         else
           for (final tag in projects) _buildProjectCard(context, tag),

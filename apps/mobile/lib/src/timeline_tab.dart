@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
+        MorphEmptyState,
         MorphNavScope,
         MorphSegmentOption,
         MorphSegmentedControl,
@@ -583,8 +584,11 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                 16,
                 MorphNavScope.bottomPaddingOf(context, extra: 24),
               ),
-              child: const Center(
-                child: Text('暂无匹配的交易流水，点击右下角「+」开始记录'),
+              child: const MorphEmptyState(
+                compact: true,
+                showCard: false,
+                icon: Icons.receipt_long_outlined,
+                title: '暂无匹配的交易流水，点击右下角「+」开始记录',
               ),
             ),
           )

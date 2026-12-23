@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphGroupedSection, MorphListTile, MorphSectionHeader;
 
 import '../ledger_engine.dart';
-import '../widgets/common_ui.dart';
 
 /// Cloud HLC sync configuration, status summary, server reset recovery, and conflict UI.
 class CloudSyncSection extends StatelessWidget {
@@ -37,22 +38,20 @@ class CloudSyncSection extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final pendingConflicts = engine.pendingConflicts;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Container(
-          key: sectionKey,
-          child: const LedgerSectionHeader(
-            title: '云同步与服务器',
-            icon: Icons.cloud_sync_outlined,
-          ),
+    return MorphGroupedSection(
+      header: Container(
+        key: sectionKey,
+        child: const MorphSectionHeader(
+          title: '云同步与服务器',
+          icon: Icons.cloud_sync_outlined,
         ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
+      ),
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
                 TextField(
                   controller: serverUrlCtrl,
                   decoration: const InputDecoration(
@@ -153,15 +152,21 @@ class CloudSyncSection extends StatelessWidget {
                     ),
                   ),
                 ],
-                const SizedBox(height: 4),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('仅存本地（暂停云同步）'),
-                  subtitle: const Text('开启后所有操作仅记录在本地，不向服务端发请求'),
-                  value: engine.isOfflineMode,
-                  onChanged: onOfflineModeChanged,
-                ),
-                FilledButton.icon(
+            ],
+          ),
+        ),
+        MorphListTile.switchTile(
+          title: '仅存本地（暂停云同步）',
+          subtitle: '开启后所有操作仅记录在本地，不向服务端发请求',
+          value: engine.isOfflineMode,
+          onChanged: onOfflineModeChanged,
+        ),
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              FilledButton.icon(
                   onPressed: (busy || engine.isOfflineMode) ? null : onRunSync,
                   icon: busy
                       ? const SizedBox(
@@ -286,8 +291,7 @@ class CloudSyncSection extends StatelessWidget {
                       ),
                     ),
                 ],
-              ],
-            ),
+            ],
           ),
         ),
       ],

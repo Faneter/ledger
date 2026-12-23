@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphSegmentOption, MorphSegmentedControl;
+    show
+        MorphGroupedSection,
+        MorphListTile,
+        MorphSegmentOption,
+        MorphSegmentedControl;
 
 import '../app_theme.dart';
 import '../ledger_engine.dart';
-import '../widgets/common_ui.dart';
 
 /// Appearance preferences section: system/light/dark mode and Material You Monet toggle.
 class AppearanceSettingsSection extends StatelessWidget {
@@ -40,19 +43,15 @@ class AppearanceSettingsSection extends StatelessWidget {
       brightness: theme.brightness,
     );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return MorphGroupedSection(
+      headerTitle: '外观与主题',
+      headerIcon: Icons.palette_outlined,
       children: <Widget>[
-        const LedgerSectionHeader(
-          title: '外观与主题',
-          icon: Icons.palette_outlined,
-        ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
                 Text(
                   '明暗模式',
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
@@ -188,44 +187,46 @@ class AppearanceSettingsSection extends StatelessWidget {
                     onAppearanceChanged();
                   },
                 ),
-                const Divider(height: 22),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: Row(
-                    children: <Widget>[
-                      const Flexible(child: Text('莫奈取色 (Material You)')),
-                      const SizedBox(width: 8),
-                      Container(
-                        width: 14,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          color: previewColor,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: cs.outlineVariant,
-                            width: 1,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  subtitle: Text(
-                    monetAvailable
-                        ? (useMonet
-                            ? '已从系统壁纸提取动态主题色'
-                            : '已关闭壁纸取色，当前使用$defaultThemeLabel')
-                        : '当前设备暂未提供壁纸取色接口，使用$defaultThemeLabel',
-                  ),
-                  value: useMonet,
-                  onChanged: (v) {
-                    engine.updateAppearanceSettings(useMonetColor: v);
-                    onLocalChanged();
-                    onAppearanceChanged();
-                  },
-                ),
-              ],
-            ),
+            ],
           ),
+        ),
+        MorphListTile(
+          titleWidget: Row(
+            children: <Widget>[
+              const Flexible(child: Text('莫奈取色 (Material You)')),
+              const SizedBox(width: 8),
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: previewColor,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: cs.outlineVariant,
+                    width: 1,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          subtitle: monetAvailable
+              ? (useMonet
+                  ? '已从系统壁纸提取动态主题色'
+                  : '已关闭壁纸取色，当前使用$defaultThemeLabel')
+              : '当前设备暂未提供壁纸取色接口，使用$defaultThemeLabel',
+          trailing: Switch.adaptive(
+            value: useMonet,
+            onChanged: (v) {
+              engine.updateAppearanceSettings(useMonetColor: v);
+              onLocalChanged();
+              onAppearanceChanged();
+            },
+          ),
+          onTap: () {
+            engine.updateAppearanceSettings(useMonetColor: !useMonet);
+            onLocalChanged();
+            onAppearanceChanged();
+          },
         ),
       ],
     );
@@ -247,69 +248,50 @@ class FxSettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return MorphGroupedSection(
+      headerTitle: '外币默认参数',
+      headerIcon: Icons.currency_exchange_outlined,
+      footerText: '跨月结余滚存已在切换或进入新月份时自动计算并继承。',
+      padding: const EdgeInsets.all(14),
+      showDividers: false,
       children: <Widget>[
-        const LedgerSectionHeader(
-          title: '外币默认参数',
-          icon: Icons.currency_exchange_outlined,
-        ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: TextField(
-                        controller: holdPctCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: '默认冻结比例 (%)',
-                          suffixText: '%',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: cashbackPctCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: '默认返现比例 (%)',
-                          suffixText: '%',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.tonal(
-                      onPressed: onSave,
-                      child: const Text('保存'),
-                    ),
-                  ],
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: TextField(
+                controller: holdPctCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  '跨月结余滚存已在切换或进入新月份时自动计算并继承。',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(color: cs.onSurfaceVariant),
+                decoration: const InputDecoration(
+                  labelText: '默认冻结比例 (%)',
+                  suffixText: '%',
+                  border: OutlineInputBorder(),
+                  isDense: true,
                 ),
-              ],
+              ),
             ),
-          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: cashbackPctCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: '默认返现比例 (%)',
+                  suffixText: '%',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              onPressed: onSave,
+              child: const Text('保存'),
+            ),
+          ],
         ),
       ],
     );

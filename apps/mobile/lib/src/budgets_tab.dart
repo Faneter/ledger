@@ -2,7 +2,9 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
+        MorphEmptyState,
         MorphNavScope,
+        MorphSectionHeader,
         MorphSegmentOption,
         MorphSegmentedControl,
         showMorphDialog;
@@ -12,7 +14,6 @@ import 'overview/pool_editor_dialog.dart';
 import 'overview/pool_water_card.dart';
 import 'overview/projects_section.dart';
 import 'ui_helpers.dart';
-import 'widgets/common_ui.dart';
 
 /// Dedicated NavigationBar tab pairing Monthly Budget Pools and Detached Project Budgets.
 class BudgetsTab extends StatefulWidget {
@@ -185,9 +186,9 @@ class _BudgetsTabState extends State<BudgetsTab> {
                       MorphNavScope.bottomPaddingOf(context, extra: 24),
                     ),
                     children: <Widget>[
-                      LedgerSectionHeader(
+                      MorphSectionHeader(
                         title: '月度预算池水位 (${pools.length})',
-                        bottomPadding: 6,
+                        padding: const EdgeInsets.only(bottom: 6),
                         trailing: TextButton.icon(
                           onPressed: () => _openPoolEditorDialog(context),
                           icon: const Icon(Icons.add, size: 18),
@@ -195,7 +196,9 @@ class _BudgetsTabState extends State<BudgetsTab> {
                         ),
                       ),
                       if (pools.isEmpty)
-                        const LedgerEmptyStateCard(
+                        const MorphEmptyState(
+                          compact: true,
+                          icon: Icons.account_balance_wallet_outlined,
                           title: '暂无月度预算池',
                           subtitle:
                               '点击右上角「新增/调配」创建预算池，或通过右下角「+ 记一笔」直接记账',

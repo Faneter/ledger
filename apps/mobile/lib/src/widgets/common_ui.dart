@@ -42,48 +42,6 @@ class LedgerBadge extends StatelessWidget {
   }
 }
 
-/// Section header row with optional leading icon and trailing action widget.
-class LedgerSectionHeader extends StatelessWidget {
-  const LedgerSectionHeader({
-    super.key,
-    required this.title,
-    this.icon,
-    this.trailing,
-    this.bottomPadding = 8,
-  });
-
-  final String title;
-  final IconData? icon;
-  final Widget? trailing;
-  final double bottomPadding;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomPadding),
-      child: Row(
-        children: <Widget>[
-          if (icon != null) ...<Widget>[
-            Icon(icon, size: 18, color: cs.primary),
-            const SizedBox(width: 6),
-          ],
-          Expanded(
-            child: Text(
-              title,
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold),
-            ),
-          ),
-          if (trailing != null) trailing!,
-        ],
-      ),
-    );
-  }
-}
-
 /// Accessible linear progress indicator exposing semantic label and percentage without
 /// hijacking ancestor card semantics.
 class AccessibleProgressBar extends StatelessWidget {
@@ -114,57 +72,6 @@ class AccessibleProgressBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(4),
           color: color,
           backgroundColor: backgroundColor,
-        ),
-      ),
-    );
-  }
-}
-
-/// Reusable empty-state card with centered headline and optional secondary description.
-class LedgerEmptyStateCard extends StatelessWidget {
-  const LedgerEmptyStateCard({
-    super.key,
-    required this.title,
-    this.subtitle,
-    this.padding = const EdgeInsets.all(20),
-  });
-
-  final String title;
-  final String? subtitle;
-  final EdgeInsetsGeometry padding;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Card(
-      child: Padding(
-        padding: padding,
-        child: Column(
-          children: <Widget>[
-            Center(
-              child: Text(
-                title,
-                textAlign: TextAlign.center,
-                style: subtitle != null
-                    ? Theme.of(context)
-                        .textTheme
-                        .titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w600)
-                    : TextStyle(color: cs.onSurfaceVariant),
-              ),
-            ),
-            if (subtitle != null) ...<Widget>[
-              const SizedBox(height: 4),
-              Text(
-                subtitle!,
-                textAlign: TextAlign.center,
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: cs.onSurfaceVariant),
-              ),
-            ],
-          ],
         ),
       ),
     );
