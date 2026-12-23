@@ -95,7 +95,7 @@ void main() {
     await tester.tap(find.text(prevYm));
     await tester.pumpAndSettle();
     if (currMonthDt.year != prevMonthDt.year) {
-      await tester.tap(find.byTooltip('下一年'));
+      await tester.tap(find.byTooltip('Next year'));
       await tester.pumpAndSettle();
     }
     await tester.tap(find.text(currMonthLabel));
@@ -126,7 +126,7 @@ void main() {
       await tester.tap(find.text(prevYm));
       await tester.pumpAndSettle();
       if (currMonthDt.year != prevMonthDt.year) {
-        await tester.tap(find.byTooltip('下一年'));
+        await tester.tap(find.byTooltip('Next year'));
         await tester.pumpAndSettle();
       }
       await tester.tap(find.text(currMonthLabel));
@@ -824,5 +824,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byType(MorphAppBarTitleButton), findsOneWidget);
+  });
+
+  testWidgets(
+      'P5 MorphMonthPickerDialog, MorphFilterChipBar, MorphSelectField, and showMorphDatePicker work in Cupertino mode',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    final engine = FlutterLedgerEngine();
+    engine.updateAppearanceSettings(uiStyle: kUiStyleCupertino);
+    engine.upsertBudgetPool(
+      id: 'POOL_DAILY',
+      name: '高频饮食池',
+      poolType: 'DAILY',
+      isMonthlyBudget: true,
+    );
+
+    await tester.pumpWidget(GeekLedgerApp(engine: engine));
+    await tester.pumpAndSettle();
+
+    // Month picker uses MorphMonthPickerDialog
+    await tester.tap(find.byType(MorphAppBarTitleButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphMonthPickerDialog), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // Timeline filter strip uses MorphFilterChipBar
+    await tester.tap(find.text('流水与周期'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphFilterChipBar<String>), findsOneWidget);
+    await tester.tap(find.text('支出'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // QuickRecordSheet uses MorphSelectField, MorphFilterChipBar, and showMorphDatePicker
+    await tester.tap(find.byTooltip('记一笔'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('可视化表单'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphSelectField<String>), findsOneWidget);
+    expect(find.byType(MorphFilterChipBar<String>), findsWidgets);
+
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('选择账单日期'), findsOneWidget);
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 }

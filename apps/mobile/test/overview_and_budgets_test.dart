@@ -37,7 +37,7 @@ void main() {
     );
 
     // Step to next year and select 12月
-    await tester.tap(find.byTooltip('下一年'));
+    await tester.tap(find.byTooltip('Next year'));
     await tester.pumpAndSettle();
     expect(find.text('${todayYear + 1} 年'), findsOneWidget);
 

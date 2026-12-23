@@ -15,7 +15,7 @@ dependencies:
   morph_ui:
     git:
       url: https://github.com/Faneter/morph_ui.git
-      ref: v0.6.0
+      ref: v0.7.0
 
 dev_dependencies:
   ffigen: ^23.0.0

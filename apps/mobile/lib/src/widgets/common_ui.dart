@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphPill, MorphPillSize;
+import 'package:morph_ui/morph_ui.dart'
+    show MorphOptionItem, MorphPill, MorphPillSize, MorphSelectField;
 
 /// Compact rounded badge/pill shared across timeline, budgets, and preview cards.
 class LedgerBadge extends StatelessWidget {
@@ -95,19 +96,16 @@ class CurrencyDropdownField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DropdownButtonFormField<String>(
-      key: ValueKey<String>(value),
-      initialValue: value,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: labelText,
-        border: const OutlineInputBorder(),
-      ),
-      items: currencies
+    return MorphSelectField<String>(
+      selectedValue: value,
+      sheetTitle: '选择$labelText',
+      tooltip: labelText,
+      semanticLabel: '$labelText: $value',
+      options: currencies
           .map(
-            (code) => DropdownMenuItem<String>(
+            (code) => MorphOptionItem<String>(
               value: code,
-              child: Text(code),
+              label: code,
             ),
           )
           .toList(),

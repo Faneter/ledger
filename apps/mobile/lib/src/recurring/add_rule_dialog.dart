@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphAlertDialog, MorphDialogAction;
+    show
+        MorphAlertDialog,
+        MorphDialogAction,
+        MorphOptionItem,
+        MorphSelectField;
 
 import '../widgets/common_ui.dart';
 
@@ -107,21 +111,17 @@ class _AddRuleDialogState extends State<AddRuleDialog> {
             Row(
               children: <Widget>[
                 Expanded(
-                  child: DropdownButtonFormField<String>(
-                    key: ValueKey<String>(_cycle),
-                    initialValue: _cycle,
-                    isExpanded: true,
-                    decoration: const InputDecoration(
-                      labelText: '周期',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const <DropdownMenuItem<String>>[
-                      DropdownMenuItem(value: 'MONTHLY', child: Text('每月')),
-                      DropdownMenuItem(value: 'YEARLY', child: Text('每年')),
+                  child: MorphSelectField<String>(
+                    selectedValue: _cycle,
+                    sheetTitle: '选择扣款周期',
+                    tooltip: '周期',
+                    semanticLabel:
+                        '周期: ${_cycle == 'MONTHLY' ? '每月' : '每年'}',
+                    options: const <MorphOptionItem<String>>[
+                      MorphOptionItem<String>(value: 'MONTHLY', label: '每月'),
+                      MorphOptionItem<String>(value: 'YEARLY', label: '每年'),
                     ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _cycle = v);
-                    },
+                    onChanged: (v) => setState(() => _cycle = v),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -138,30 +138,22 @@ class _AddRuleDialogState extends State<AddRuleDialog> {
               ],
             ),
             const SizedBox(height: 10),
-            DropdownButtonFormField<String?>(
-              key: ValueKey<String?>(_poolId),
-              initialValue: _poolId,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '关联资金池',
-                border: OutlineInputBorder(),
-              ),
-              items: <DropdownMenuItem<String?>>[
-                const DropdownMenuItem<String?>(
-                  value: null,
-                  child: Text('暂不绑定预算池'),
+            MorphSelectField<String>(
+              label: '关联资金池',
+              selectedValue: _poolId ?? '',
+              options: <MorphOptionItem<String>>[
+                const MorphOptionItem<String>(
+                  value: '',
+                  label: '暂不绑定预算池',
                 ),
                 ...widget.budgetPools.map(
-                  (p) => DropdownMenuItem<String?>(
+                  (p) => MorphOptionItem<String>(
                     value: p['id'] as String,
-                    child: Text(
-                      p['name'] as String,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    label: p['name'] as String,
                   ),
                 ),
               ],
-              onChanged: (v) => setState(() => _poolId = v),
+              onChanged: (v) => setState(() => _poolId = v.isEmpty ? null : v),
             ),
           ],
         ),

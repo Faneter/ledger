@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphSegmentOption, MorphSegmentedControl;
+    show
+        MorphFilterChipBar,
+        MorphFilterChipOption,
+        MorphSegmentOption,
+        MorphSegmentedControl;
 
 import '../ledger_engine.dart';
 import '../widgets/common_ui.dart';
@@ -191,25 +195,31 @@ class VisualRecordForm extends StatelessWidget {
                   ?.copyWith(color: cs.onSurfaceVariant),
             )
           else
-            Wrap(
+            MorphFilterChipBar<String>(
+              scrollable: false,
+              dense: true,
               spacing: 8,
               runSpacing: 6,
-              children: <Widget>[
+              selectedValue: '$targetType:$targetId',
+              options: <MorphFilterChipOption<String>>[
                 for (final pool in engine.budgetPools)
-                  ChoiceChip(
-                    label: Text('💰 ${pool['name']}'),
-                    selected: targetType == 'POOL' && targetId == pool['id'],
-                    onSelected: (_) =>
-                        onTargetChanged('POOL', pool['id'] as String),
+                  MorphFilterChipOption<String>(
+                    value: 'POOL:${pool['id']}',
+                    label: '💰 ${pool['name']}',
                   ),
                 for (final tag in activeTags)
-                  ChoiceChip(
-                    label: Text('🎯 ${tag['name']}'),
-                    selected: targetType == 'PROJECT' && targetId == tag['id'],
-                    onSelected: (_) =>
-                        onTargetChanged('PROJECT', tag['id'] as String),
+                  MorphFilterChipOption<String>(
+                    value: 'PROJECT:${tag['id']}',
+                    label: '🎯 ${tag['name']}',
                   ),
               ],
+              onSelected: (v) {
+                if (v.startsWith('POOL:')) {
+                  onTargetChanged('POOL', v.substring(5));
+                } else if (v.startsWith('PROJECT:')) {
+                  onTargetChanged('PROJECT', v.substring(8));
+                }
+              },
             ),
         ],
         const SizedBox(height: 16),

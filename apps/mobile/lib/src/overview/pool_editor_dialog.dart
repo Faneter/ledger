@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphAlertDialog, MorphDialogAction;
+    show
+        MorphAlertDialog,
+        MorphDialogAction,
+        MorphOptionItem,
+        MorphSelectField;
 
 class PoolDialogResult {
   const PoolDialogResult({
@@ -94,27 +98,20 @@ class _PoolEditorDialogState extends State<PoolEditorDialog> {
             },
           ),
           const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            key: ValueKey<String>(_rollover),
-            initialValue: _rollover,
-            isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '跨月结余策略',
-              border: OutlineInputBorder(),
-            ),
-            items: const <DropdownMenuItem<String>>[
-              DropdownMenuItem(
+          MorphSelectField<String>(
+            label: '跨月结余策略',
+            selectedValue: _rollover,
+            options: const <MorphOptionItem<String>>[
+              MorphOptionItem<String>(
                 value: 'ACCUMULATE',
-                child: Text('结余滚存下月'),
+                label: '结余滚存下月',
               ),
-              DropdownMenuItem(
+              MorphOptionItem<String>(
                 value: 'RESET',
-                child: Text('月末清零'),
+                label: '月末清零',
               ),
             ],
-            onChanged: (v) {
-              if (v != null) setState(() => _rollover = v);
-            },
+            onChanged: (v) => setState(() => _rollover = v),
           ),
           const SizedBox(height: 10),
           TextField(

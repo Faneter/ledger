@@ -303,7 +303,7 @@ void main() {
     await tester.tap(find.text(currentYm));
     await tester.pumpAndSettle();
     if (prevDt1.year < todayDt.year) {
-      await tester.tap(find.byTooltip('上一年'));
+      await tester.tap(find.byTooltip('Previous year'));
       await tester.pumpAndSettle();
     }
     await tester.tap(find.text('${prevDt1.month}月'));

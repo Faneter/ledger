@@ -5,7 +5,8 @@ import 'package:morph_ui/morph_ui.dart'
         MorphSegmentOption,
         MorphSegmentedControl,
         MorphSheetScaffold,
-        showMorphBottomSheet;
+        showMorphBottomSheet,
+        showMorphDatePicker;
 
 import 'ledger_engine.dart';
 import 'quick_record/dsl_accessory_bar.dart';
@@ -151,11 +152,17 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
 
   Future<void> _pickDate() async {
     final parsed = DateTime.tryParse('${_txDate}T00:00:00') ?? DateTime.now();
-    final picked = await showDatePicker(
+    final picked = await showMorphDatePicker(
       context: context,
       initialDate: parsed,
       firstDate: DateTime(2020),
       lastDate: DateTime(2035),
+      title: '选择账单日期',
+      confirmLabel: '确定',
+      cancelLabel: '取消',
+      yearLabelBuilder: (y) => '$y年',
+      monthLabelBuilder: (m) => '$m月',
+      dayLabelBuilder: (d) => '$d日',
     );
     if (picked != null && mounted) {
       setState(() {

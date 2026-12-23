@@ -9,7 +9,6 @@ import 'quick_record_sheet.dart';
 import 'settings_page.dart';
 import 'timeline_tab.dart';
 import 'ui_helpers.dart';
-import 'widgets/month_picker_dialog.dart';
 
 class LedgerHomeScreen extends StatefulWidget {
   const LedgerHomeScreen({
@@ -278,7 +277,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
 
   Future<void> _openMonthPickerDialog() async {
     final engine = widget.engine;
-    final months = <String>{
+    final monthSet = <String>{
       _selectedMonth,
       getLocalTodayDateStr().substring(0, 7),
       for (final b in engine.monthlyBudgets)
@@ -286,20 +285,30 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
       for (final tx in engine.transactions)
         ((tx['header'] as Map<String, dynamic>)['tx_date'] as String)
             .substring(0, 7),
-    }.toList()
-      ..sort((a, b) => b.compareTo(a));
+    };
+    final nowMonth =
+        MorphMonth.tryParse(getLocalTodayDateStr().substring(0, 7)) ??
+            MorphMonth.fromDateTime(DateTime.now());
+    final initial = MorphMonth.tryParse(_selectedMonth) ?? nowMonth;
 
-    final chosen = await showMorphDialog<String>(
+    final chosen = await showMorphMonthPicker(
       context: context,
-      builder: (_) => MonthPickerDialog(
-        initialMonth: _selectedMonth,
-        months: months,
-      ),
+      initialMonth: initial,
+      currentMonth: nowMonth,
+      firstYear: 2020,
+      lastYear: 2035,
+      title: '选择账单月份',
+      todayActionLabel: '回到本月',
+      cancelActionLabel: '取消',
+      yearLabelBuilder: (y) => '$y 年',
+      monthLabelBuilder: (m) => '$m月',
+      hasDataIndicator: (m) => monthSet.contains(m.formatIso()),
     );
     if (chosen != null && mounted) {
-      engine.ensureAutoRolloverForMonth(chosen);
+      final ym = chosen.formatIso();
+      engine.ensureAutoRolloverForMonth(ym);
       setState(() {
-        _selectedMonth = chosen;
+        _selectedMonth = ym;
       });
     }
   }

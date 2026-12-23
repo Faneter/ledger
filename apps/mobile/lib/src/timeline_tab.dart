@@ -5,6 +5,8 @@ import 'package:morph_ui/morph_ui.dart'
         MorphCollapsibleChevronPosition,
         MorphCollapsibleHeader,
         MorphEmptyState,
+        MorphFilterChipBar,
+        MorphFilterChipOption,
         MorphNavScope,
         MorphSegmentOption,
         MorphSegmentedControl,
@@ -449,57 +451,55 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: <Widget>[
-                      for (final opt in const <(String, String)>[
-                        ('ALL', '全部'),
-                        ('EXPENSE', '支出'),
-                        ('INCOME', '收入'),
-                        ('PENDING_HOLD', '待清算'),
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: FilterChip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text(opt.$2),
-                            selected: _typeFilter == opt.$1,
-                            onSelected: (_) {
-                              final next = opt.$1;
-                              setState(() {
-                                final involvesPending =
-                                    _typeFilter == 'PENDING_HOLD' ||
-                                        next == 'PENDING_HOLD';
-                                _typeFilter = next;
-                                if (involvesPending) {
-                                  _monthGroupExpanded.clear();
-                                  _dateGroupExpanded.clear();
-                                }
-                              });
-                            },
-                          ),
-                        ),
-                      if (_targetFilter != 'ALL')
-                        InputChip(
-                          visualDensity: VisualDensity.compact,
-                          selected: true,
-                          label: Text(
-                            _targetFilter.startsWith('PROJECT:')
-                                ? '#${projectTagNameById(widget.engine, _targetFilter.substring(8))}'
-                                : poolNameById(
-                                    widget.engine,
-                                    _targetFilter.substring(5),
-                                  ),
-                          ),
-                          onDeleted: () => setState(() {
-                            _targetFilter = 'ALL';
-                            _monthGroupExpanded.clear();
-                            _dateGroupExpanded.clear();
-                          }),
-                        ),
-                    ],
-                  ),
+                MorphFilterChipBar<String>(
+                  dense: true,
+                  spacing: 6,
+                  selectedValue: _typeFilter,
+                  options: const <MorphFilterChipOption<String>>[
+                    MorphFilterChipOption<String>(value: 'ALL', label: '全部'),
+                    MorphFilterChipOption<String>(value: 'EXPENSE', label: '支出'),
+                    MorphFilterChipOption<String>(value: 'INCOME', label: '收入'),
+                    MorphFilterChipOption<String>(
+                      value: 'PENDING_HOLD',
+                      label: '待清算',
+                    ),
+                  ],
+                  onSelected: (next) {
+                    setState(() {
+                      final involvesPending =
+                          _typeFilter == 'PENDING_HOLD' ||
+                              next == 'PENDING_HOLD';
+                      _typeFilter = next;
+                      if (involvesPending) {
+                        _monthGroupExpanded.clear();
+                        _dateGroupExpanded.clear();
+                      }
+                    });
+                  },
+                  trailing: _targetFilter != 'ALL'
+                      ? MorphFilterChipBar<String>(
+                          dense: true,
+                          scrollable: false,
+                          selectedValue: _targetFilter,
+                          options: <MorphFilterChipOption<String>>[
+                            MorphFilterChipOption<String>(
+                              value: _targetFilter,
+                              label: _targetFilter.startsWith('PROJECT:')
+                                  ? '#${projectTagNameById(widget.engine, _targetFilter.substring(8))}'
+                                  : poolNameById(
+                                      widget.engine,
+                                      _targetFilter.substring(5),
+                                    ),
+                              removable: true,
+                              onDeleted: () => setState(() {
+                                _targetFilter = 'ALL';
+                                _monthGroupExpanded.clear();
+                                _dateGroupExpanded.clear();
+                              }),
+                            ),
+                          ],
+                        )
+                      : null,
                 ),
                 const SizedBox(height: 8),
                 Container(
