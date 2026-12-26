@@ -253,6 +253,7 @@ void main() {
     expect(engine.uiStylePreference, kUiStyleMaterial);
     expect(engine.navScrollBehaviorPreference, kNavScrollCompact);
     expect(engine.cupertinoGlassEffectPreference, kGlassEffectShader);
+    expect(engine.cupertinoAppBarVariantPreference, kAppBarVariantFloating);
     expect(find.byType(AdaptiveMorphNavScaffold), findsOneWidget);
     expect(find.byType(MorphFloatingNavBar), findsOneWidget);
     expect(
@@ -303,6 +304,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('设计风格'), findsOneWidget);
     expect(find.text('液态玻璃质感'), findsNothing);
+    expect(find.text('顶栏样式'), findsNothing);
     expect(find.text('导航栏滚动'), findsOneWidget);
     expect(find.byType(MorphSegmentedControl<String>), findsNWidgets(3));
 
@@ -311,6 +313,7 @@ void main() {
 
     expect(engine.uiStylePreference, kUiStyleCupertino);
     expect(find.text('液态玻璃质感'), findsOneWidget);
+    expect(find.text('顶栏样式'), findsOneWidget);
     appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(appWidget.theme!.platform, TargetPlatform.iOS);
     expect(appWidget.theme!.splashFactory, NoSplash.splashFactory);
@@ -323,12 +326,16 @@ void main() {
       MorphGlassEffect.shader,
     );
     expect(
+      appWidget.theme!.extension<MorphThemeData>()?.appBarVariant,
+      MorphAppBarVariant.floating,
+    );
+    expect(
       appWidget.theme!.extension<MorphThemeData>()?.useSuperellipse,
       isTrue,
     );
     expect(
       find.byType(MorphSegmentedControl<String>),
-      findsNWidgets(4),
+      findsNWidgets(5),
     );
     expect(
       find.descendant(
@@ -361,6 +368,24 @@ void main() {
     expect(
       appWidget.theme!.extension<MorphThemeData>()?.glassEffect,
       MorphGlassEffect.shader,
+    );
+    // Switch 顶栏样式 to 经典通栏 and back to 悬浮岛, verifying live updates
+    await tester.tap(find.text('经典通栏'));
+    await tester.pumpAndSettle();
+    expect(engine.cupertinoAppBarVariantPreference, kAppBarVariantClassic);
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(
+      appWidget.theme!.extension<MorphThemeData>()?.appBarVariant,
+      MorphAppBarVariant.classic,
+    );
+
+    await tester.tap(find.text('悬浮岛'));
+    await tester.pumpAndSettle();
+    expect(engine.cupertinoAppBarVariantPreference, kAppBarVariantFloating);
+    appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(
+      appWidget.theme!.extension<MorphThemeData>()?.appBarVariant,
+      MorphAppBarVariant.floating,
     );
     // Switch 导航栏滚动 to 隐藏 and then 常驻, verifying live theme extension updates
     await tester.tap(find.text('隐藏'));
@@ -478,6 +503,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('高斯模糊'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('经典通栏'));
+    await tester.pumpAndSettle();
 
     await tester.pumpAndSettle(const Duration(milliseconds: 150));
     await tester.runAsync(() async {
@@ -487,21 +514,25 @@ void main() {
     expect(reloaded.uiStylePreference, kUiStyleCupertino);
     expect(reloaded.navScrollBehaviorPreference, kNavScrollNone);
     expect(reloaded.cupertinoGlassEffectPreference, kGlassEffectBlur);
+    expect(reloaded.cupertinoAppBarVariantPreference, kAppBarVariantClassic);
 
     reloaded.resetToCleanState(preserveAppearance: true);
     expect(reloaded.uiStylePreference, kUiStyleCupertino);
     expect(reloaded.navScrollBehaviorPreference, kNavScrollNone);
     expect(reloaded.cupertinoGlassEffectPreference, kGlassEffectBlur);
+    expect(reloaded.cupertinoAppBarVariantPreference, kAppBarVariantClassic);
     reloaded.resetToCleanState(preserveAppearance: false);
     expect(reloaded.uiStylePreference, kUiStyleMaterial);
     expect(reloaded.navScrollBehaviorPreference, kNavScrollCompact);
     expect(reloaded.cupertinoGlassEffectPreference, kGlassEffectShader);
+    expect(reloaded.cupertinoAppBarVariantPreference, kAppBarVariantFloating);
 
     // 5. Switch back to Material and verify tonal MorphFloatingNavBar (no blur) + MorphSegmentedControl return
     await tester.tap(find.text('Material'));
     await tester.pumpAndSettle();
     expect(engine.uiStylePreference, kUiStyleMaterial);
     expect(find.text('液态玻璃质感'), findsNothing);
+    expect(find.text('顶栏样式'), findsNothing);
     appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(
       appWidget.theme!.extension<MorphThemeData>()?.style,
@@ -757,7 +788,7 @@ void main() {
   });
 
   testWidgets(
-      'P4 MorphAppBar, MorphAppBarTitleButton, and MorphToast work across Material and Cupertino styles (morph_ui v0.6.0)',
+      'P4/v0.8.0 MorphAppBar floating islands, classic variant, MorphAppBarTitleButton, and MorphToast work across Material and Cupertino styles',
       (WidgetTester tester) async {
     await setPhoneViewport(tester);
     final engine = FlutterLedgerEngine();
@@ -772,13 +803,50 @@ void main() {
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
 
-    expect(find.byType(MorphAppBar), findsOneWidget);
+    final homeBarFinder = find.byType(MorphAppBar);
+    expect(homeBarFinder, findsOneWidget);
     final titleBtnFinder = find.byType(MorphAppBarTitleButton);
     expect(titleBtnFinder, findsOneWidget);
     expect(
       tester.widget<MorphAppBarTitleButton>(titleBtnFinder).useGlass,
-      isTrue,
+      isNull,
     );
+    final titleGlassFinder = find.descendant(
+      of: titleBtnFinder,
+      matching: find.byType(MorphGlassSurface),
+    );
+    expect(titleGlassFinder, findsOneWidget);
+    expect(tester.getSize(titleGlassFinder).height, greaterThanOrEqualTo(44.0));
+    expect(
+      find.descendant(
+        of: homeBarFinder,
+        matching: find.byType(MorphAppBarGroup),
+      ),
+      findsNothing,
+    );
+    final homeBarButtonFinder = find.descendant(
+      of: homeBarFinder,
+      matching: find.byType(MorphAppBarButton),
+    );
+    expect(homeBarButtonFinder, findsOneWidget);
+    final homeBarButtonGlass = tester.widget<MorphGlassSurface>(
+      find.descendant(
+        of: homeBarButtonFinder,
+        matching: find.byType(MorphGlassSurface),
+      ),
+    );
+    expect(homeBarButtonGlass.isCircle, isTrue);
+    expect(
+      tester.getSize(
+        find.descendant(
+          of: homeBarButtonFinder,
+          matching: find.byType(MorphGlassSurface),
+        ),
+      ),
+      const Size(44, 44),
+    );
+    expect(tester.getTopLeft(titleBtnFinder).dx, 16.0);
+    expect(tester.getTopRight(homeBarButtonFinder).dx, 344.0);
 
     // Tapping MorphAppBarTitleButton opens MonthPickerDialog
     await tester.tap(titleBtnFinder);
@@ -805,22 +873,46 @@ void main() {
     MorphToast.dismissActive();
     await tester.pumpAndSettle();
 
-    // SettingsPage uses MorphAppBar with Cupertino back chevron
+    // SettingsPage uses floating MorphAppBar with circular 44x44 Cupertino back orb
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.byType(MorphAppBar), findsOneWidget);
+    final settingsBarFinder = find.byType(MorphAppBar);
+    expect(settingsBarFinder, findsOneWidget);
+    final settingsBackBtnFinder = find.descendant(
+      of: settingsBarFinder,
+      matching: find.byType(MorphAppBarButton),
+    );
+    expect(settingsBackBtnFinder, findsOneWidget);
     expect(find.byIcon(Icons.chevron_left_rounded), findsOneWidget);
+    final settingsBackGlassFinder = find.descendant(
+      of: settingsBackBtnFinder,
+      matching: find.byType(MorphGlassSurface),
+    );
+    expect(
+      tester.widget<MorphGlassSurface>(settingsBackGlassFinder).isCircle,
+      isTrue,
+    );
+    // TODO: Assert Size(44, 44) once morph_ui wraps floating leadingSlot in
+    // Center/UnconstrainedBox so NavigationToolbar stops stretching height to 56.
+    expect(tester.getSize(settingsBackGlassFinder).width, 44.0);
 
     // Verify content starts strictly below MorphAppBar at scroll offset 0
     expect(
       tester.getTopLeft(find.text('外观与主题')).dy,
       greaterThanOrEqualTo(
-        tester.getBottomLeft(find.byType(MorphAppBar)).dy + 10.0,
+        tester.getBottomLeft(settingsBarFinder).dy + 10.0,
       ),
     );
 
-    // Scrolling underneath MorphAppBar activates Cupertino frosted glass
+    // Top scrim fades from 0.0 at rest to 1.0 after scrolling underneath floating MorphAppBar
+    final scrimOpacityFinder = find.descendant(
+      of: settingsBarFinder,
+      matching: find.byType(AnimatedOpacity),
+    );
+    expect(scrimOpacityFinder, findsOneWidget);
+    expect(tester.widget<AnimatedOpacity>(scrimOpacityFinder).opacity, 0.0);
+
     final settingsScroll = find
         .descendant(
           of: find.byType(Scaffold).last,
@@ -829,9 +921,31 @@ void main() {
         .first;
     await tester.drag(settingsScroll, const Offset(0, -160));
     await tester.pumpAndSettle();
+    expect(tester.widget<AnimatedOpacity>(scrimOpacityFinder).opacity, 1.0);
+
+    // Switch 顶栏样式 to 经典通栏 and verify full-width classic frosted glass
+    final classicToggle = find.text('经典通栏');
+    await Scrollable.ensureVisible(
+      tester.element(classicToggle),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(classicToggle);
+    await tester.pumpAndSettle();
+    expect(engine.cupertinoAppBarVariantPreference, kAppBarVariantClassic);
+
+    await tester.drag(settingsScroll, const Offset(0, -160));
+    await tester.pumpAndSettle();
     expect(
       find.descendant(
-        of: find.byType(MorphAppBar),
+        of: settingsBarFinder,
+        matching: find.byType(BackdropGroup),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: settingsBarFinder,
         matching: find.byType(BackdropFilter),
       ),
       findsOneWidget,
@@ -841,6 +955,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byType(MorphAppBarTitleButton), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(MorphAppBarTitleButton),
+        matching: find.byType(MorphGlassSurface),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MorphAppBar),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets(

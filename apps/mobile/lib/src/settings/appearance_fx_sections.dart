@@ -32,6 +32,7 @@ class AppearanceSettingsSection extends StatelessWidget {
     final currentUiStyle = engine.uiStylePreference;
     final currentNavScroll = engine.navScrollBehaviorPreference;
     final currentGlassEffect = engine.cupertinoGlassEffectPreference;
+    final currentAppBarVariant = engine.cupertinoAppBarVariantPreference;
     final isCupertino = currentUiStyle == kUiStyleCupertino;
     final useMonet = engine.useMonetColor;
     final monetAvailable = monetSeedArgb != null;
@@ -144,6 +145,38 @@ class AppearanceSettingsSection extends StatelessWidget {
                     onChanged: (effect) {
                       engine.updateAppearanceSettings(
                         cupertinoGlassEffect: effect,
+                      );
+                      onLocalChanged();
+                      onAppearanceChanged();
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    '顶栏样式',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  MorphSegmentedControl<String>(
+                    showSelectedIcon: false,
+                    iconSize: 17,
+                    options: const <MorphSegmentOption<String>>[
+                      MorphSegmentOption<String>(
+                        value: kAppBarVariantFloating,
+                        icon: Icons.layers_outlined,
+                        label: '悬浮岛',
+                      ),
+                      MorphSegmentOption<String>(
+                        value: kAppBarVariantClassic,
+                        icon: Icons.web_asset_outlined,
+                        label: '经典通栏',
+                      ),
+                    ],
+                    selectedValue: currentAppBarVariant,
+                    onChanged: (variant) {
+                      engine.updateAppearanceSettings(
+                        cupertinoAppBarVariant: variant,
                       );
                       onLocalChanged();
                       onAppearanceChanged();

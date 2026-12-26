@@ -43,6 +43,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
   String _lastUiStyle = kUiStyleMaterial;
   String _lastNavScrollBehavior = kNavScrollCompact;
   String _lastGlassEffect = kGlassEffectShader;
+  String _lastAppBarVariant = kAppBarVariantFloating;
   String? _cachedThemeKey;
   ThemeData? _cachedLightTheme;
   ThemeData? _cachedDarkTheme;
@@ -98,6 +99,8 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
         engine?.navScrollBehaviorPreference ?? kNavScrollCompact;
     _lastGlassEffect =
         engine?.cupertinoGlassEffectPreference ?? kGlassEffectShader;
+    _lastAppBarVariant =
+        engine?.cupertinoAppBarVariantPreference ?? kAppBarVariantFloating;
   }
 
   void _maybePrewarmLiquidGlassShader() {
@@ -115,16 +118,19 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     final nextUiStyle = engine.uiStylePreference;
     final nextNavScroll = engine.navScrollBehaviorPreference;
     final nextGlassEffect = engine.cupertinoGlassEffectPreference;
+    final nextAppBarVariant = engine.cupertinoAppBarVariantPreference;
     if (nextTheme != _lastThemePref ||
         nextMonet != _lastUseMonet ||
         nextUiStyle != _lastUiStyle ||
         nextNavScroll != _lastNavScrollBehavior ||
-        nextGlassEffect != _lastGlassEffect) {
+        nextGlassEffect != _lastGlassEffect ||
+        nextAppBarVariant != _lastAppBarVariant) {
       _lastThemePref = nextTheme;
       _lastUseMonet = nextMonet;
       _lastUiStyle = nextUiStyle;
       _lastNavScrollBehavior = nextNavScroll;
       _lastGlassEffect = nextGlassEffect;
+      _lastAppBarVariant = nextAppBarVariant;
       _maybePrewarmLiquidGlassShader();
       setState(() {});
     }
@@ -189,9 +195,10 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     required int? monetSeedArgb,
     required String navScrollBehavior,
     required String cupertinoGlassEffect,
+    required String cupertinoAppBarVariant,
   }) {
     final key =
-        '$uiStyle|$useMonet|$monetSeedArgb|$navScrollBehavior|$cupertinoGlassEffect';
+        '$uiStyle|$useMonet|$monetSeedArgb|$navScrollBehavior|$cupertinoGlassEffect|$cupertinoAppBarVariant';
     if (_cachedThemeKey == key &&
         _cachedLightTheme != null &&
         _cachedDarkTheme != null) {
@@ -205,6 +212,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
       monetSeedArgb: monetSeedArgb,
       navScrollBehavior: navScrollBehavior,
       cupertinoGlassEffect: cupertinoGlassEffect,
+      cupertinoAppBarVariant: cupertinoAppBarVariant,
     );
     _cachedDarkTheme = buildLedgerTheme(
       brightness: Brightness.dark,
@@ -213,6 +221,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
       monetSeedArgb: monetSeedArgb,
       navScrollBehavior: navScrollBehavior,
       cupertinoGlassEffect: cupertinoGlassEffect,
+      cupertinoAppBarVariant: cupertinoAppBarVariant,
     );
   }
 
@@ -225,6 +234,8 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
         engine?.navScrollBehaviorPreference ?? kNavScrollCompact;
     final cupertinoGlassEffect =
         engine?.cupertinoGlassEffectPreference ?? kGlassEffectShader;
+    final cupertinoAppBarVariant =
+        engine?.cupertinoAppBarVariantPreference ?? kAppBarVariantFloating;
     final effectiveMonet = widget.monetSeedArgb ?? _monetSeedArgb;
     _ensureCachedThemes(
       uiStyle: uiStyle,
@@ -232,6 +243,7 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
       monetSeedArgb: effectiveMonet,
       navScrollBehavior: navScrollBehavior,
       cupertinoGlassEffect: cupertinoGlassEffect,
+      cupertinoAppBarVariant: cupertinoAppBarVariant,
     );
     final themeMode = _resolveThemeMode();
 

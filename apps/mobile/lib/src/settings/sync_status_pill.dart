@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphPillSize, MorphPillTone, MorphStatusPill;
+    show MorphAppBarChromeItem, MorphPillSize, MorphPillTone, MorphStatusPill;
 
 import '../ledger_engine.dart';
 
-class SyncStatusPill extends StatelessWidget {
+class SyncStatusPill extends StatelessWidget
+    implements MorphAppBarChromeItem {
   const SyncStatusPill({
     super.key,
     required this.engine,
@@ -59,19 +60,16 @@ class SyncStatusPill extends StatelessWidget {
       label = '已同步';
     }
 
-    return Padding(
-      padding: const EdgeInsets.only(right: 4),
-      child: MorphStatusPill(
-        label: label,
-        tone: tone,
-        icon: icon,
-        loading: loading,
-        size: MorphPillSize.regular,
-        maxWidth: 108,
-        onTap: onTap,
-        tooltip: '前往云端同步设置',
-        semanticLabel: '云端同步状态: $label',
-      ),
+    return MorphStatusPill(
+      label: label,
+      tone: tone,
+      icon: icon,
+      loading: loading,
+      size: MorphPillSize.regular,
+      maxWidth: 108,
+      onTap: onTap,
+      tooltip: '前往云端同步设置',
+      semanticLabel: '云端同步状态: $label',
     );
   }
 }

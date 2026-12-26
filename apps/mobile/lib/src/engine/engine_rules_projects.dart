@@ -274,6 +274,7 @@ mixin _LedgerEngineRulesProjectsMixin
     String? uiStyle,
     String? navScrollBehavior,
     String? cupertinoGlassEffect,
+    String? cupertinoAppBarVariant,
   }) {
     if (themeMode == 'system' || themeMode == 'light' || themeMode == 'dark') {
       settings['theme_mode'] = themeMode!;
@@ -291,6 +292,10 @@ mixin _LedgerEngineRulesProjectsMixin
     }
     if (cupertinoGlassEffect == 'shader' || cupertinoGlassEffect == 'blur') {
       settings['cupertino_glass_effect'] = cupertinoGlassEffect!;
+    }
+    if (cupertinoAppBarVariant == 'floating' ||
+        cupertinoAppBarVariant == 'classic') {
+      settings['cupertino_app_bar_variant'] = cupertinoAppBarVariant!;
     }
     scheduleSave();
   }

@@ -375,7 +375,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
           appBar: MorphAppBar(
             automaticallyImplyLeading: false,
             centerTitle: false,
-            titleSpacing: 12,
+            floatingPadding: const EdgeInsetsDirectional.fromSTEB(8, 0, 16, 0),
             scrolledUnderGlass: true,
             scrolledUnderResetKey: _tabIndex,
             title: MorphAppBarTitleButton(
@@ -383,7 +383,6 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
               label: _selectedMonth,
               tooltip: '切换账单月份',
               tabularFigures: true,
-              useGlass: true,
               onTap: _openMonthPickerDialog,
             ),
             actions: <Widget>[
@@ -391,15 +390,11 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
                 engine: engine,
                 onTap: () => _openSettings(focusSync: true),
               ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                padding: const EdgeInsets.all(4),
+              MorphAppBarButton.icon(
+                icon: Icons.settings_outlined,
                 tooltip: '设置',
-                icon: const Icon(Icons.settings_outlined, size: 20),
                 onPressed: () => _openSettings(),
               ),
-              const SizedBox(width: 6),
             ],
           ),
           body: KeyedSubtree(

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
+        MorphAppBarVariant,
         MorphGlassEffect,
         MorphNavScrollBehavior,
         MorphNavThemeData,
@@ -21,6 +22,9 @@ const String kNavScrollHide = 'hide';
 
 const String kGlassEffectShader = 'shader';
 const String kGlassEffectBlur = 'blur';
+
+const String kAppBarVariantFloating = 'floating';
+const String kAppBarVariantClassic = 'classic';
 
 const Color kMaterialDefaultSeedColor = Color(0xFF0F766E);
 const Color kCupertinoLightAccentColor = Color(0xFF007AFF);
@@ -61,6 +65,12 @@ MorphGlassEffect resolveGlassEffect(String preference) {
       : MorphGlassEffect.shader;
 }
 
+MorphAppBarVariant resolveAppBarVariant(String preference) {
+  return preference == kAppBarVariantClassic
+      ? MorphAppBarVariant.classic
+      : MorphAppBarVariant.floating;
+}
+
 ThemeData buildLedgerTheme({
   required Brightness brightness,
   required String uiStyle,
@@ -68,6 +78,7 @@ ThemeData buildLedgerTheme({
   required int? monetSeedArgb,
   String navScrollBehavior = kNavScrollCompact,
   String cupertinoGlassEffect = kGlassEffectShader,
+  String cupertinoAppBarVariant = kAppBarVariantFloating,
 }) {
   final resolvedScrollBehavior = resolveNavScrollBehavior(navScrollBehavior);
   final seedColor = resolveThemeSeedColor(
@@ -112,6 +123,7 @@ ThemeData buildLedgerTheme({
   final morphTheme = MorphThemeData(
     style: MorphUiStyle.cupertino,
     glassEffect: resolveGlassEffect(cupertinoGlassEffect),
+    appBarVariant: resolveAppBarVariant(cupertinoAppBarVariant),
     useSuperellipse: true,
   );
   final pageTransitionsTheme = PageTransitionsTheme(
