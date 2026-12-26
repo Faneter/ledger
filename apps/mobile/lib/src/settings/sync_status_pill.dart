@@ -1,6 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphAppBarChromeItem, MorphPillSize, MorphPillTone, MorphStatusPill;
+    show
+        MorphAppBarButton,
+        MorphAppBarChromeItem,
+        MorphAppBarVariant,
+        MorphPillSize,
+        MorphPillTone,
+        MorphStatusPill,
+        MorphThemeData,
+        isMorphCupertino;
 
 import '../ledger_engine.dart';
 
@@ -58,6 +66,73 @@ class SyncStatusPill extends StatelessWidget
       tone = MorphPillTone.success;
       icon = Icons.cloud_done_outlined;
       label = '已同步';
+    }
+
+    final morphTheme = MorphThemeData.of(context);
+    final isFloatingCupertino = isMorphCupertino(context) &&
+        morphTheme.appBarVariant == MorphAppBarVariant.floating;
+
+    if (isFloatingCupertino) {
+      final theme = Theme.of(context);
+      final cs = theme.colorScheme;
+      final isDark = theme.brightness == Brightness.dark;
+      final Color iconColor;
+      switch (tone) {
+        case MorphPillTone.neutral:
+          iconColor = cs.onSurfaceVariant;
+        case MorphPillTone.error:
+          iconColor = cs.error;
+        case MorphPillTone.primary:
+        case MorphPillTone.info:
+          iconColor = cs.primary;
+        case MorphPillTone.warning:
+          iconColor =
+              isDark ? const Color(0xFFFFB74D) : const Color(0xFFC26D00);
+        case MorphPillTone.success:
+          iconColor =
+              isDark ? const Color(0xFF34D399) : const Color(0xFF15803D);
+      }
+      final showDot = tone == MorphPillTone.error ||
+          (tone == MorphPillTone.warning && pendingCount > 0);
+      final Widget glyph = loading
+          ? SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: iconColor,
+              ),
+            )
+          : Stack(
+              clipBehavior: Clip.none,
+              children: <Widget>[
+                Icon(icon, size: 21, color: iconColor),
+                if (showDot)
+                  Positioned(
+                    top: -1,
+                    right: -2,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: iconColor,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color:
+                              isDark ? const Color(0xFF1C1C1E) : Colors.white,
+                          width: 1.2,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+      return MorphAppBarButton(
+        onPressed: onTap,
+        tooltip: '前往云端同步设置（$label）',
+        semanticLabel: '云端同步状态: $label',
+        child: glyph,
+      );
     }
 
     return MorphStatusPill(

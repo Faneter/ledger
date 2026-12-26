@@ -816,37 +816,38 @@ void main() {
       matching: find.byType(MorphGlassSurface),
     );
     expect(titleGlassFinder, findsOneWidget);
-    expect(tester.getSize(titleGlassFinder).height, greaterThanOrEqualTo(44.0));
+    expect(tester.getSize(titleGlassFinder).height, 44.0);
+    final homeGroupFinder = find.descendant(
+      of: homeBarFinder,
+      matching: find.byType(MorphAppBarGroup),
+    );
+    expect(homeGroupFinder, findsOneWidget);
+    final homeGroupGlassFinder = find.descendant(
+      of: homeGroupFinder,
+      matching: find.byType(MorphGlassSurface),
+    );
+    expect(homeGroupGlassFinder, findsOneWidget);
+    expect(
+      tester.widget<MorphGlassSurface>(homeGroupGlassFinder).isCircle,
+      isFalse,
+    );
+    expect(tester.getSize(homeGroupGlassFinder).height, 44.0);
+    expect(
+      find.descendant(
+        of: homeGroupFinder,
+        matching: find.byType(MorphAppBarButton),
+      ),
+      findsNWidgets(2),
+    );
     expect(
       find.descendant(
         of: homeBarFinder,
-        matching: find.byType(MorphAppBarGroup),
+        matching: find.byType(MorphStatusPill),
       ),
       findsNothing,
     );
-    final homeBarButtonFinder = find.descendant(
-      of: homeBarFinder,
-      matching: find.byType(MorphAppBarButton),
-    );
-    expect(homeBarButtonFinder, findsOneWidget);
-    final homeBarButtonGlass = tester.widget<MorphGlassSurface>(
-      find.descendant(
-        of: homeBarButtonFinder,
-        matching: find.byType(MorphGlassSurface),
-      ),
-    );
-    expect(homeBarButtonGlass.isCircle, isTrue);
-    expect(
-      tester.getSize(
-        find.descendant(
-          of: homeBarButtonFinder,
-          matching: find.byType(MorphGlassSurface),
-        ),
-      ),
-      const Size(44, 44),
-    );
     expect(tester.getTopLeft(titleBtnFinder).dx, 16.0);
-    expect(tester.getTopRight(homeBarButtonFinder).dx, 344.0);
+    expect(tester.getTopRight(homeGroupFinder).dx, 344.0);
 
     // Tapping MorphAppBarTitleButton opens MonthPickerDialog
     await tester.tap(titleBtnFinder);
@@ -966,6 +967,13 @@ void main() {
         matching: find.byType(BackdropFilter),
       ),
       findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MorphAppBar),
+        matching: find.byType(MorphStatusPill),
+      ),
+      findsOneWidget,
     );
   });
 

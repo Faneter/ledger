@@ -386,14 +386,18 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
               onTap: _openMonthPickerDialog,
             ),
             actions: <Widget>[
-              SyncStatusPill(
-                engine: engine,
-                onTap: () => _openSettings(focusSync: true),
-              ),
-              MorphAppBarButton.icon(
-                icon: Icons.settings_outlined,
-                tooltip: '设置',
-                onPressed: () => _openSettings(),
+              MorphAppBarGroup(
+                children: <Widget>[
+                  SyncStatusPill(
+                    engine: engine,
+                    onTap: () => _openSettings(focusSync: true),
+                  ),
+                  MorphAppBarButton.icon(
+                    icon: Icons.settings_outlined,
+                    tooltip: '设置',
+                    onPressed: () => _openSettings(),
+                  ),
+                ],
               ),
             ],
           ),
