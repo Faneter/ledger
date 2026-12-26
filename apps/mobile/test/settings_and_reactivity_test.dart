@@ -893,9 +893,7 @@ void main() {
       tester.widget<MorphGlassSurface>(settingsBackGlassFinder).isCircle,
       isTrue,
     );
-    // TODO: Assert Size(44, 44) once morph_ui wraps floating leadingSlot in
-    // Center/UnconstrainedBox so NavigationToolbar stops stretching height to 56.
-    expect(tester.getSize(settingsBackGlassFinder).width, 44.0);
+    expect(tester.getSize(settingsBackGlassFinder), const Size(44, 44));
 
     // Verify content starts strictly below MorphAppBar at scroll offset 0
     expect(
