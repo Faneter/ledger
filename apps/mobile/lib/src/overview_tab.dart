@@ -6,6 +6,7 @@ import 'package:morph_ui/morph_ui.dart'
         MorphChromeInsetsScope,
         MorphNavScope,
         MorphSheetScaffold,
+        MorphToastTone,
         showMorphBottomSheet;
 
 import 'ledger_engine.dart';
@@ -245,6 +246,7 @@ class OverviewTab extends StatelessWidget {
                             showLedgerSnackBar(
                               context,
                               '固定账单已入账: ${h['merchant_or_note']} ¥${h['total_net']}',
+                              tone: MorphToastTone.success,
                             );
                           },
                           child: const Text('一键入账'),

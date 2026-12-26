@@ -44,6 +44,7 @@ class TransactionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final greenFg = isDark ? const Color(0xFF4ADE80) : Colors.green.shade700;
     final h = tx['header'] as Map<String, dynamic>;
     final txId = h['id'] as String;
     final items = (tx['items'] as List<dynamic>).cast<Map<String, dynamic>>();
@@ -159,8 +160,7 @@ class TransactionCard extends StatelessWidget {
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 16,
-                                    color:
-                                        isIncome ? Colors.green.shade700 : null,
+                                    color: isIncome ? greenFg : null,
                                     fontFeatures: _tabularFigures,
                                   ),
                                 ),
@@ -185,7 +185,7 @@ class TransactionCard extends StatelessWidget {
                                         '省 ¥${(totalDiscountCents / 100).toStringAsFixed(2)}',
                                         style: TextStyle(
                                           fontSize: 11,
-                                          color: Colors.green.shade700,
+                                          color: greenFg,
                                           fontWeight: FontWeight.w600,
                                           fontFeatures: _tabularFigures,
                                         ),

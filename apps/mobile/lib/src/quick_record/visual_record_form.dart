@@ -85,6 +85,7 @@ class VisualRecordForm extends StatelessWidget {
                   labelText: txType == 'INCOME' ? '收入金额' : '交易金额',
                   prefixText: currency == 'CNY' ? '¥ ' : '$currency ',
                   border: const OutlineInputBorder(),
+                  isDense: true,
                 ),
               ),
             ),

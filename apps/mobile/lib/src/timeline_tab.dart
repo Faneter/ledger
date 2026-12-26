@@ -13,6 +13,7 @@ import 'package:morph_ui/morph_ui.dart'
         MorphNavScope,
         MorphSegmentOption,
         MorphSegmentedControl,
+        MorphToastTone,
         showMorphDialog;
 
 import 'ledger_engine.dart';
@@ -244,6 +245,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
     showLedgerSnackBar(
       context,
       '已重算子项「${it['item_name']}」归属',
+      tone: MorphToastTone.success,
     );
   }
 
@@ -264,7 +266,13 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
       try {
         widget.engine.updateTransaction(h['id'] as String, result);
         widget.onEngineChanged();
-        if (mounted) showLedgerSnackBar(context, '账单已更新并重算分摊');
+        if (mounted) {
+          showLedgerSnackBar(
+            context,
+            '账单已更新并重算分摊',
+            tone: MorphToastTone.success,
+          );
+        }
       } catch (e) {
         if (mounted) showLedgerSnackBar(context, '更新失败: $e', isError: true);
       }

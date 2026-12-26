@@ -48,7 +48,9 @@ class DslSplitPreviewSection extends StatelessWidget {
                 Icon(
                   Icons.currency_exchange,
                   size: 16,
-                  color: Colors.orange.shade800,
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? Colors.orange.shade300
+                      : Colors.orange.shade800,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -56,7 +58,9 @@ class DslSplitPreviewSection extends StatelessWidget {
                     '已识别外币消费 (${parsed?['original_currency']} ${parsed?['original_amount']})，将按预授权冻结 ¥${parsed?['hold_amount_cny']} 挂起待清算',
                     style: TextStyle(
                       fontSize: 12,
-                      color: Colors.orange.shade900,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Colors.orange.shade200
+                          : Colors.orange.shade900,
                       fontWeight: FontWeight.w500,
                     ),
                   ),

@@ -1,6 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphCard, MorphEmptyState, showMorphDialog;
+    show
+        MorphAlertDialog,
+        MorphCard,
+        MorphDialogAction,
+        MorphEmptyState,
+        MorphToastTone,
+        showMorphDialog;
 
 import '../ledger_engine.dart';
 import '../timeline/transaction_dialogs.dart';
@@ -56,6 +62,7 @@ class ProjectsSection extends StatelessWidget {
         showLedgerSnackBar(
           context,
           isEdit ? '专项立项已更新' : '已新增专项【${result.name}】',
+          tone: MorphToastTone.success,
         );
       }
     } catch (e) {
@@ -65,10 +72,34 @@ class ProjectsSection extends StatelessWidget {
     }
   }
 
-  void _deleteProjectTag(BuildContext context, String tagId) {
+  Future<void> _deleteProjectTag(
+    BuildContext context,
+    Map<String, dynamic> tag,
+  ) async {
+    final name = tag['name'] as String;
+    final confirmed = await showMorphDialog<bool>(
+      context: context,
+      builder: (ctx) => MorphAlertDialog(
+        title: '删除专项预算？',
+        content: Text('确认删除专项「#$name」？已关联的历史流水不会被删除。'),
+        actions: <MorphDialogAction>[
+          MorphDialogAction(
+            label: '取消',
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          MorphDialogAction(
+            label: '删除',
+            isDestructive: true,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
     try {
-      engine.deleteProjectTag(tagId);
+      engine.deleteProjectTag(tag['id'] as String);
       onEngineChanged();
+      showLedgerSnackBar(context, '已删除专项【$name】');
     } catch (e) {
       showLedgerSnackBar(context, '$e', isError: true);
     }
@@ -242,8 +273,7 @@ class ProjectsSection extends StatelessWidget {
                       padding: const EdgeInsets.all(4),
                       tooltip: '删除专项',
                       icon: const Icon(Icons.delete_outline, size: 18),
-                      onPressed: () =>
-                          _deleteProjectTag(context, tag['id'] as String),
+                      onPressed: () => _deleteProjectTag(context, tag),
                     ),
                   ],
                 ),

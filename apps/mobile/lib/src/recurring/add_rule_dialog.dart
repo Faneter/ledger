@@ -92,6 +92,7 @@ class _AddRuleDialogState extends State<AddRuleDialog> {
                     decoration: const InputDecoration(
                       labelText: '金额',
                       border: OutlineInputBorder(),
+                      isDense: true,
                     ),
                   ),
                 ),
@@ -132,6 +133,7 @@ class _AddRuleDialogState extends State<AddRuleDialog> {
                     decoration: const InputDecoration(
                       labelText: '触发日 (1-31)',
                       border: OutlineInputBorder(),
+                      isDense: true,
                     ),
                   ),
                 ),

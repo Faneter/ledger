@@ -1,11 +1,19 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
+        MorphAlertDialog,
         MorphAppBar,
+        MorphChromeInsetsScope,
+        MorphDialogAction,
         MorphGroupedDividerIndent,
         MorphGroupedSection,
-        MorphListTile;
+        MorphListTile,
+        MorphToast,
+        MorphToastTone,
+        showMorphDialog;
 
 import 'ledger_engine.dart';
 import 'platform_backup.dart';
@@ -77,7 +85,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ? Duration.zero
                 : const Duration(milliseconds: 280),
             curve: Curves.easeOutCubic,
-            alignment: 0.05,
+            alignment: 0.14,
           );
         }
       });
@@ -212,29 +220,24 @@ class _SettingsPageState extends State<SettingsPage> {
       final savedName = await saver(suggestedName, json);
       if (!mounted) return;
       if (savedName == null) {
-        setState(() {
-          _syncFeedback = '已取消导出 JSON 文件';
-          _syncFeedbackIsError = false;
-        });
+        showLedgerSnackBar(context, '已取消导出 JSON 文件');
         return;
       }
-      setState(() {
-        _syncFeedback = '已导出 JSON 备份文件：$savedName';
-        _syncFeedbackIsError = false;
-      });
+      showLedgerSnackBar(
+        context,
+        '已导出 JSON 备份文件：$savedName',
+        tone: MorphToastTone.success,
+      );
     } on MissingPluginException {
       await Clipboard.setData(ClipboardData(text: json));
       if (!mounted) return;
-      setState(() {
-        _syncFeedback = '当前平台不支持系统文件保存器，已复制到剪贴板 (${json.length} 字符)';
-        _syncFeedbackIsError = false;
-      });
+      showLedgerSnackBar(
+        context,
+        '当前平台不支持系统文件保存器，已复制到剪贴板 (${json.length} 字符)',
+      );
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _syncFeedback = '导出 JSON 失败: $e';
-        _syncFeedbackIsError = true;
-      });
+      showLedgerSnackBar(context, '导出 JSON 失败: $e', isError: true);
     }
   }
 
@@ -247,24 +250,53 @@ class _SettingsPageState extends State<SettingsPage> {
       final summary = widget.engine.importBackupJson(picked.content);
       widget.onEngineChanged();
       widget.onAppearanceChanged();
-      setState(() {
-        _syncFeedback =
-            '已导入「${picked.name}」：${summary['transactionsCount']} 笔流水、${summary['poolsCount']} 个预算池';
-        _syncFeedbackIsError = false;
-      });
+      showLedgerSnackBar(
+        context,
+        '已导入「${picked.name}」：${summary['transactionsCount']} 笔流水、${summary['poolsCount']} 个预算池',
+        tone: MorphToastTone.success,
+      );
     } on MissingPluginException {
       if (!mounted) return;
-      setState(() {
-        _syncFeedback = '当前平台不支持系统文件选择器，请在 Android 设备上使用文件导入';
-        _syncFeedbackIsError = true;
-      });
+      showLedgerSnackBar(
+        context,
+        '当前平台不支持系统文件选择器，请在 Android 设备上使用文件导入',
+        isError: true,
+      );
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _syncFeedback = '导入 JSON 文件失败: $e';
-        _syncFeedbackIsError = true;
-      });
+      showLedgerSnackBar(context, '导入 JSON 文件失败: $e', isError: true);
     }
+  }
+
+  Future<void> _confirmAndClearLocalData() async {
+    final confirmed = await showMorphDialog<bool>(
+      context: context,
+      builder: (ctx) => MorphAlertDialog(
+        title: '确认清空本地数据？',
+        content: const Text(
+          '将清空本机所有预算池、专项预算和账单流水（保留外观主题设置），此操作无法撤销。',
+        ),
+        actions: <MorphDialogAction>[
+          MorphDialogAction(
+            label: '取消',
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          MorphDialogAction(
+            label: '确认清空',
+            isDestructive: true,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    widget.engine.resetToCleanState(preserveAppearance: true);
+    widget.onEngineChanged();
+    showLedgerSnackBar(
+      context,
+      '已清空本地数据（0 预算池 / 0 流水）',
+      tone: MorphToastTone.success,
+    );
   }
 
   void _saveFxSettings() {
@@ -275,20 +307,33 @@ class _SettingsPageState extends State<SettingsPage> {
       defaultCashbackRate: (cbPct / 100).toStringAsFixed(4),
     );
     widget.onEngineChanged();
-    showLedgerSnackBar(context, '外币默认参数已更新');
+    showLedgerSnackBar(
+      context,
+      '外币默认参数已更新',
+      tone: MorphToastTone.success,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final engine = widget.engine;
+    final hPad = math.max(16.0, (MediaQuery.sizeOf(context).width - 760) / 2);
 
-    return Scaffold(
-      appBar: const MorphAppBar(
-        scrolledUnderGlass: true,
-        title: Text('设置'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+    return PopScope(
+      onPopInvokedWithResult: (_, __) => MorphToast.dismissActive(),
+      child: Scaffold(
+        extendBodyBehindAppBar: true,
+        appBar: const MorphAppBar(
+          scrolledUnderGlass: true,
+          title: Text('设置'),
+        ),
+        body: ListView(
+          padding: EdgeInsets.fromLTRB(
+            hPad,
+            MorphChromeInsetsScope.topPaddingOf(context, extra: 12),
+            hPad,
+            MediaQuery.paddingOf(context).bottom + 32,
+          ),
         children: <Widget>[
           // 1. 外观与主题设置（跟随系统明暗 + 莫奈取色）
           AppearanceSettingsSection(
@@ -363,18 +408,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 icon: Icons.cleaning_services_outlined,
                 title: '清空本地数据',
                 destructive: true,
-                onTap: () {
-                  engine.resetToCleanState(preserveAppearance: true);
-                  widget.onEngineChanged();
-                  setState(() {
-                    _syncFeedback = '已清空本地数据（0 预算池 / 0 流水）';
-                    _syncFeedbackIsError = false;
-                  });
-                },
+                onTap: _confirmAndClearLocalData,
               ),
             ],
           ),
         ],
+      ),
       ),
     );
   }

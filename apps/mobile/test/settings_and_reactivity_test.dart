@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geek_ledger_mobile/main.dart';
 import 'package:geek_ledger_mobile/src/app_theme.dart';
@@ -83,7 +85,11 @@ void main() {
     await tester.ensureVisible(holdField);
     await tester.enterText(holdField, '105');
     final fxSaveBtn = find.text('保存');
-    await tester.ensureVisible(fxSaveBtn);
+    await Scrollable.ensureVisible(
+      tester.element(fxSaveBtn),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(fxSaveBtn);
     await tester.pumpAndSettle();
     expect(engine.settings['fx_default_hold_ratio'], '1.050');
@@ -858,5 +864,89 @@ void main() {
     await tester.tap(find.text('确定'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Wave 2: destructive clear confirmation, desktop platform preservation, and EditTransactionDialog date picker',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    final engine = FlutterLedgerEngine();
+    engine.upsertBudgetPool(
+      id: 'POOL_DAILY',
+      name: '高频饮食池',
+      poolType: 'DAILY',
+      isMonthlyBudget: true,
+    );
+    engine.recordManualTransaction(
+      amount: '25.00',
+      budgetPoolId: 'POOL_DAILY',
+      merchantOrNote: '测试午餐',
+      txDate: getLocalTodayDateStr(),
+    );
+
+    // 1. Desktop Windows platform preserves non-iOS platform shortcuts in Cupertino mode
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final desktopTheme = buildLedgerTheme(
+      brightness: Brightness.light,
+      uiStyle: kUiStyleCupertino,
+      useMonet: false,
+      monetSeedArgb: null,
+    );
+    expect(desktopTheme.platform, isNot(TargetPlatform.iOS));
+    debugDefaultTargetPlatformOverride = null;
+
+    await tester.pumpWidget(GeekLedgerApp(engine: engine));
+    await tester.pumpAndSettle();
+
+    // 2. EditTransactionDialog date picker suffix icon opens showMorphDatePicker
+    await tester.tap(find.text('流水与周期'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('测试午餐'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑主账单'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('选择日期'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+
+    // 3. SettingsPage clear-local-data requires confirmation & popping dismisses active toast
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    final settingsScroll = find
+        .descendant(
+          of: find.byType(Scaffold).last,
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final clearBtn = find.text('清空本地数据');
+    await tester.scrollUntilVisible(
+      clearBtn,
+      300,
+      scrollable: settingsScroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(clearBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('确认清空本地数据？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(engine.budgetPools, hasLength(1));
+
+    await tester.tap(clearBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认清空'));
+    await tester.pumpAndSettle();
+    expect(engine.budgetPools, isEmpty);
+    expect(find.byType(MorphToast), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphToast), findsNothing);
   });
 }

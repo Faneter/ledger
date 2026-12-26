@@ -48,12 +48,21 @@ class PendingFxBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accentIconColor =
+        isDark ? Colors.orange.shade300 : Colors.orange.shade800;
+    final accentTextColor =
+        isDark ? Colors.orange.shade200 : Colors.orange.shade900;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.orange.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.orange.shade400),
+        border: Border.all(
+          color: isDark
+              ? Colors.orange.shade400.withValues(alpha: 0.6)
+              : Colors.orange.shade400,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -63,7 +72,7 @@ class PendingFxBanner extends StatelessWidget {
               Icon(
                 Icons.hourglass_top_rounded,
                 size: 18,
-                color: Colors.orange.shade800,
+                color: accentIconColor,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -72,7 +81,7 @@ class PendingFxBanner extends StatelessWidget {
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 13,
-                    color: Colors.orange.shade900,
+                    color: accentTextColor,
                   ),
                 ),
               ),

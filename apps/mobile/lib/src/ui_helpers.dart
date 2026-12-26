@@ -49,7 +49,9 @@ Color poolHealthColor(
 }) {
   if (remaining < 0) return Theme.of(context).colorScheme.error;
   if (totalAvailable > 0 && (remaining / totalAvailable) < 0.2) {
-    return Colors.orange.shade700;
+    return Theme.of(context).brightness == Brightness.dark
+        ? Colors.orange.shade300
+        : Colors.orange.shade700;
   }
   return Theme.of(context).colorScheme.primary;
 }

@@ -1,6 +1,36 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphAlertDialog, MorphDialogAction, MorphListTile;
+    show
+        MorphAlertDialog,
+        MorphDialogAction,
+        MorphListTile,
+        showMorphDatePicker;
+
+import '../ledger_engine.dart' show getLocalTodayDateStr;
+
+Future<void> _pickDateInto(
+  BuildContext context,
+  TextEditingController ctrl, {
+  String title = '选择日期',
+}) async {
+  final raw = ctrl.text.trim();
+  final parsed = DateTime.tryParse('${raw}T00:00:00') ?? DateTime.now();
+  final picked = await showMorphDatePicker(
+    context: context,
+    initialDate: parsed,
+    firstDate: DateTime(2020),
+    lastDate: DateTime(2035),
+    title: title,
+    confirmLabel: '确定',
+    cancelLabel: '取消',
+    yearLabelBuilder: (y) => '$y年',
+    monthLabelBuilder: (m) => '$m月',
+    dayLabelBuilder: (d) => '$d日',
+  );
+  if (picked != null) {
+    ctrl.text = getLocalTodayDateStr(picked);
+  }
+}
 
 class EditTransactionDialog extends StatefulWidget {
   const EditTransactionDialog({
@@ -63,9 +93,15 @@ class _EditTransactionDialogState extends State<EditTransactionDialog> {
             const SizedBox(height: 10),
             TextField(
               controller: _dateCtrl,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: '交易日期 (YYYY-MM-DD)',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: '选择日期',
+                  icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                  onPressed: () =>
+                      _pickDateInto(context, _dateCtrl, title: '选择交易日期'),
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -228,10 +264,20 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
                 Expanded(
                   child: TextField(
                     controller: _startCtrl,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: '开始日期 (YYYY-MM-DD)',
-                      border: OutlineInputBorder(),
+                      border: const OutlineInputBorder(),
                       isDense: true,
+                      suffixIcon: IconButton(
+                        tooltip: '选择开始日期',
+                        icon:
+                            const Icon(Icons.calendar_today_outlined, size: 16),
+                        onPressed: () => _pickDateInto(
+                          context,
+                          _startCtrl,
+                          title: '选择开始日期',
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -239,10 +285,17 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
                 Expanded(
                   child: TextField(
                     controller: _endCtrl,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: '截止日期 (YYYY-MM-DD)',
-                      border: OutlineInputBorder(),
+                      border: const OutlineInputBorder(),
                       isDense: true,
+                      suffixIcon: IconButton(
+                        tooltip: '选择截止日期',
+                        icon:
+                            const Icon(Icons.calendar_today_outlined, size: 16),
+                        onPressed: () =>
+                            _pickDateInto(context, _endCtrl, title: '选择截止日期'),
+                      ),
                     ),
                   ),
                 ),

@@ -10,6 +10,7 @@ import 'package:morph_ui/morph_ui.dart'
         MorphSectionHeader,
         MorphSegmentOption,
         MorphSegmentedControl,
+        MorphToastTone,
         showMorphDialog;
 
 import 'ledger_engine.dart';
@@ -132,6 +133,7 @@ class _BudgetsTabState extends State<BudgetsTab> {
           isEdit
               ? '已更新【${result.name}】本月预算'
               : '已创建资金池【${result.name}】',
+          tone: MorphToastTone.success,
         );
       }
     } catch (e) {

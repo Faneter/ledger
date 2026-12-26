@@ -3,10 +3,13 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
+        MorphAlertDialog,
+        MorphDialogAction,
         MorphEmptyState,
         MorphGroupedSection,
         MorphNavScope,
         MorphSectionHeader,
+        MorphToastTone,
         showMorphDialog;
 
 import '../ledger_engine.dart';
@@ -47,10 +50,40 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
         budgetPoolId: res.budgetPoolId,
       );
       widget.onEngineChanged();
-      showLedgerSnackBar(context, '已新增周期规则【${res.title}】');
+      showLedgerSnackBar(
+        context,
+        '已新增周期规则【${res.title}】',
+        tone: MorphToastTone.success,
+      );
     } catch (e) {
       showLedgerSnackBar(context, '保存规则失败: $e', isError: true);
     }
+  }
+
+  Future<void> _confirmDeleteRule(Map<String, dynamic> rule) async {
+    final title = rule['title'] as String;
+    final confirmed = await showMorphDialog<bool>(
+      context: context,
+      builder: (ctx) => MorphAlertDialog(
+        title: '删除周期规则？',
+        content: Text('确认删除周期规则「$title」？已入账的历史账单不受影响。'),
+        actions: <MorphDialogAction>[
+          MorphDialogAction(
+            label: '取消',
+            onPressed: () => Navigator.of(ctx).pop(false),
+          ),
+          MorphDialogAction(
+            label: '删除',
+            isDestructive: true,
+            onPressed: () => Navigator.of(ctx).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    widget.engine.deleteRecurringRule(rule['id'] as int);
+    widget.onEngineChanged();
+    showLedgerSnackBar(context, '已删除周期规则【$title】');
   }
 
   @override
@@ -137,10 +170,7 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
                           IconButton(
                             tooltip: '删除规则',
                             icon: const Icon(Icons.delete_outline, size: 19),
-                            onPressed: () {
-                              engine.deleteRecurringRule(rule['id'] as int);
-                              widget.onEngineChanged();
-                            },
+                            onPressed: () => _confirmDeleteRule(rule),
                           ),
                           const SizedBox(width: 4),
                           FilledButton.tonalIcon(
@@ -152,6 +182,7 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
                               showLedgerSnackBar(
                                 context,
                                 '周期账单已入账: ${h['merchant_or_note']} ¥${h['total_net']}',
+                                tone: MorphToastTone.success,
                               );
                             },
                             icon: const Icon(Icons.bolt_rounded, size: 16),
