@@ -327,13 +327,14 @@ class _SettingsPageState extends State<SettingsPage> {
           scrolledUnderGlass: true,
           title: Text('设置'),
         ),
-        body: ListView(
-          padding: EdgeInsets.fromLTRB(
-            hPad,
-            MorphChromeInsetsScope.topPaddingOf(context, extra: 12),
-            hPad,
-            MediaQuery.paddingOf(context).bottom + 32,
-          ),
+        body: Builder(
+          builder: (bodyContext) => ListView(
+            padding: EdgeInsets.fromLTRB(
+              hPad,
+              MorphChromeInsetsScope.topPaddingOf(bodyContext, extra: 12),
+              hPad,
+              MediaQuery.paddingOf(bodyContext).bottom + 32,
+            ),
         children: <Widget>[
           // 1. 外观与主题设置（跟随系统明暗 + 莫奈取色）
           AppearanceSettingsSection(
@@ -414,6 +415,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
       ),
+        ),
       ),
     );
   }

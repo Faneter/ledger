@@ -812,6 +812,31 @@ void main() {
     expect(find.byType(MorphAppBar), findsOneWidget);
     expect(find.byIcon(Icons.chevron_left_rounded), findsOneWidget);
 
+    // Verify content starts strictly below MorphAppBar at scroll offset 0
+    expect(
+      tester.getTopLeft(find.text('外观与主题')).dy,
+      greaterThanOrEqualTo(
+        tester.getBottomLeft(find.byType(MorphAppBar)).dy + 10.0,
+      ),
+    );
+
+    // Scrolling underneath MorphAppBar activates Cupertino frosted glass
+    final settingsScroll = find
+        .descendant(
+          of: find.byType(Scaffold).last,
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.drag(settingsScroll, const Offset(0, -160));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MorphAppBar),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+
     await tester.tap(find.byIcon(Icons.chevron_left_rounded));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
