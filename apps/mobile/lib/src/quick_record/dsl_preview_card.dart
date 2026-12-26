@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphPill, MorphPillSize;
 
 import '../ledger_engine.dart';
 import '../ui_helpers.dart';
@@ -255,25 +256,13 @@ class _DslPreviewItemTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              InkWell(
-                borderRadius: BorderRadius.circular(999),
+              MorphPill(
+                label: '$poolLabel ▾',
+                size: MorphPillSize.compact,
+                backgroundColor: cs.secondaryContainer.withValues(alpha: 0.7),
+                foregroundColor: cs.onSecondaryContainer,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 onTap: onPickTarget,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: cs.secondaryContainer.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '$poolLabel ▾',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: cs.onSecondaryContainer,
-                    ),
-                  ),
-                ),
               ),
             ],
           ),

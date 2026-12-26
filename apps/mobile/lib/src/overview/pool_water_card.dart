@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphCard;
 
 import '../ledger_engine.dart';
 import '../ui_helpers.dart';
@@ -404,14 +405,11 @@ class PoolWaterCard extends StatelessWidget {
       fontFeatures: _tabularFigures,
     );
 
-    return Card(
+    return MorphCard(
       margin: const EdgeInsets.only(bottom: 10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
+      padding: const EdgeInsets.all(14),
+      onTap: onTap,
+      child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Row(
@@ -504,8 +502,6 @@ class PoolWaterCard extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
     );
   }
 }

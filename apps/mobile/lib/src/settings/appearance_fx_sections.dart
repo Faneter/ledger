@@ -190,7 +190,8 @@ class AppearanceSettingsSection extends StatelessWidget {
             ],
           ),
         ),
-        MorphListTile(
+        MorphListTile.switchTile(
+          icon: Icons.palette_outlined,
           titleWidget: Row(
             children: <Widget>[
               const Flexible(child: Text('莫奈取色 (Material You)')),
@@ -214,16 +215,9 @@ class AppearanceSettingsSection extends StatelessWidget {
                   ? '已从系统壁纸提取动态主题色'
                   : '已关闭壁纸取色，当前使用$defaultThemeLabel')
               : '当前设备暂未提供壁纸取色接口，使用$defaultThemeLabel',
-          trailing: Switch.adaptive(
-            value: useMonet,
-            onChanged: (v) {
-              engine.updateAppearanceSettings(useMonetColor: v);
-              onLocalChanged();
-              onAppearanceChanged();
-            },
-          ),
-          onTap: () {
-            engine.updateAppearanceSettings(useMonetColor: !useMonet);
+          value: useMonet,
+          onChanged: (v) {
+            engine.updateAppearanceSettings(useMonetColor: v);
             onLocalChanged();
             onAppearanceChanged();
           },

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
@@ -55,14 +57,15 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final engine = widget.engine;
+    final hPad = math.max(16.0, (MediaQuery.sizeOf(context).width - 760) / 2);
 
     return ListView(
       controller: widget.scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
-        16,
+        hPad,
         4,
-        16,
+        hPad,
         MorphNavScope.bottomPaddingOf(context, extra: 24),
       ),
       children: <Widget>[

@@ -1,5 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoPageTransitionsBuilder, CupertinoThemeData;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
@@ -8,8 +10,7 @@ import 'package:morph_ui/morph_ui.dart'
         MorphNavThemeData,
         MorphThemeData,
         MorphThemePresets,
-        MorphUiStyle,
-        isMorphCupertino;
+        MorphUiStyle;
 
 const String kUiStyleMaterial = 'material';
 const String kUiStyleCupertino = 'cupertino';
@@ -24,10 +25,6 @@ const String kGlassEffectBlur = 'blur';
 const Color kMaterialDefaultSeedColor = Color(0xFF0F766E);
 const Color kCupertinoLightAccentColor = Color(0xFF007AFF);
 const Color kCupertinoDarkAccentColor = Color(0xFF0A84FF);
-
-bool isCupertinoUi(BuildContext context) {
-  return isMorphCupertino(context);
-}
 
 Color resolveThemeSeedColor({
   required String uiStyle,
@@ -123,15 +120,6 @@ ThemeData buildLedgerTheme({
         p: const CupertinoPageTransitionsBuilder(),
     },
   );
-  final cupertinoBase = MorphThemePresets.applyCupertinoDefaults(
-    ThemeData(
-      useMaterial3: true,
-      brightness: brightness,
-      colorScheme: baseScheme,
-    ),
-    morphTheme: morphTheme,
-    pageTransitionsTheme: pageTransitionsTheme,
-  );
   final scheme = baseScheme.copyWith(
     primary: useDynamicSeed
         ? baseScheme.primary
@@ -152,8 +140,18 @@ ThemeData buildLedgerTheme({
         isDark ? const Color(0xFF38383A) : const Color(0xFFC6C6C8),
     error: isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30),
   );
+  final cupertinoBase = MorphThemePresets.applyCupertinoDefaults(
+    ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: scheme,
+    ),
+    morphTheme: morphTheme,
+    pageTransitionsTheme: pageTransitionsTheme,
+  );
+  final isMobilePlatform = defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
 
-  final barBg = isDark ? const Color(0xFF1C1C1E) : const Color(0xFFF9F9F9);
   final buttonShape = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(10),
   );
@@ -165,56 +163,13 @@ ThemeData buildLedgerTheme({
   );
 
   return cupertinoBase.copyWith(
-    platform: TargetPlatform.iOS,
-    colorScheme: scheme,
-    scaffoldBackgroundColor: scheme.surface,
+    platform: isMobilePlatform ? TargetPlatform.iOS : null,
     cupertinoOverrideTheme: CupertinoThemeData(
       brightness: brightness,
       primaryColor: scheme.primary,
       barBackgroundColor:
           isDark ? const Color(0xCC1C1C1E) : const Color(0xCCF9F9F9),
       scaffoldBackgroundColor: scheme.surface,
-    ),
-    appBarTheme: AppBarTheme(
-      centerTitle: true,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      backgroundColor: barBg,
-      foregroundColor: scheme.onSurface,
-      surfaceTintColor: Colors.transparent,
-      shape: Border(
-        bottom: BorderSide(
-          color: scheme.outlineVariant.withValues(alpha: 0.45),
-          width: morphTheme.hairlineWidth,
-        ),
-      ),
-    ),
-    cardTheme: CardThemeData(
-      color: scheme.surfaceContainerLow,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.circular(morphTheme.cardRadius),
-        side: BorderSide(
-          color: scheme.outlineVariant.withValues(alpha: isDark ? 0.35 : 0.25),
-          width: morphTheme.hairlineWidth,
-        ),
-      ),
-    ),
-    dialogTheme: DialogThemeData(
-      backgroundColor: scheme.surfaceContainerLow,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.circular(morphTheme.dialogRadius),
-      ),
-    ),
-    bottomSheetTheme: BottomSheetThemeData(
-      backgroundColor: scheme.surfaceContainerLow,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedSuperellipseBorder(
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(morphTheme.sheetRadius)),
-      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -243,12 +198,6 @@ ThemeData buildLedgerTheme({
           color: scheme.primary,
           width: 1.5,
         ),
-      ),
-    ),
-    snackBarTheme: SnackBarThemeData(
-      behavior: SnackBarBehavior.floating,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.circular(morphTheme.cardRadius),
       ),
     ),
     extensions: <ThemeExtension<dynamic>>[

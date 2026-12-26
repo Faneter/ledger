@@ -4,7 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
         MorphAlertDialog,
+        MorphCard,
         MorphDialogAction,
+        MorphPill,
+        MorphPillSize,
         MorphSheetScaffold,
         showMorphBottomSheet,
         showMorphDialog;
@@ -38,21 +41,9 @@ Widget _buildUnifiedHeroCard(
   BuildContext context, {
   required Widget child,
 }) {
-  final cs = Theme.of(context).colorScheme;
-  return Card(
-    margin: EdgeInsets.zero,
-    elevation: 0,
-    color: cs.surfaceContainerLow,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(14),
-      side: BorderSide(
-        color: cs.outlineVariant.withValues(alpha: 0.7),
-      ),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.all(18),
-      child: child,
-    ),
+  return MorphCard(
+    padding: const EdgeInsets.all(18),
+    child: child,
   );
 }
 
@@ -467,24 +458,18 @@ class MonthlyOverviewCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: () => _showSavingsBreakdownSheet(context),
-                    child: LedgerBadge(
-                      label: '本月已省 ¥$totalMonthSavedText',
-                      backgroundColor: mintPillBg,
-                      foregroundColor: savedGreenText,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.bold,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      fontFeatures: _tabularFigures,
-                    ),
+                LedgerBadge(
+                  label: '本月已省 ¥$totalMonthSavedText',
+                  backgroundColor: mintPillBg,
+                  foregroundColor: savedGreenText,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.bold,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
                   ),
+                  fontFeatures: _tabularFigures,
+                  onTap: () => _showSavingsBreakdownSheet(context),
                 ),
               ],
             ),
@@ -596,44 +581,18 @@ class MonthlyOverviewCard extends StatelessWidget {
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerRight,
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(999),
-                    onTap: onTapPendingHold,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: holdBg,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            Icons.hourglass_top_rounded,
-                            size: 12,
-                            color: holdFg,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '含冻结 ¥$monthlyPendingHoldTotalText',
-                            maxLines: 1,
-                            softWrap: false,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: holdFg,
-                              fontFeatures: _tabularFigures,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                child: MorphPill(
+                  icon: Icons.hourglass_top_rounded,
+                  label: '含冻结 ¥$monthlyPendingHoldTotalText',
+                  size: MorphPillSize.compact,
+                  backgroundColor: holdBg,
+                  foregroundColor: holdFg,
+                  tabularFigures: true,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
                   ),
+                  onTap: onTapPendingHold,
                 ),
               ),
             ],

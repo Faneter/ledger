@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
+        MorphChromeInsetsScope,
         MorphCollapsibleChevronPosition,
         MorphCollapsibleHeader,
         MorphEmptyState,
@@ -270,10 +273,16 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
 
   @override
   Widget build(BuildContext context) {
+    final hPad = math.max(16.0, (MediaQuery.sizeOf(context).width - 760) / 2);
     return Column(
       children: <Widget>[
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: EdgeInsets.fromLTRB(
+            hPad,
+            MorphChromeInsetsScope.topPaddingOf(context, extra: 12),
+            hPad,
+            8,
+          ),
           child: MorphSegmentedControl<int>(
             options: const <MorphSegmentOption<int>>[
               MorphSegmentOption<int>(
@@ -417,13 +426,14 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
       }
     }
     const tabularFigures = <FontFeature>[FontFeature.tabularFigures()];
+    final hPad = math.max(16.0, (MediaQuery.sizeOf(context).width - 760) / 2);
 
     return CustomScrollView(
       controller: _timelineScrollCtrl,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: <Widget>[
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 10),
           sliver: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -581,25 +591,25 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
             hasScrollBody: false,
             child: Padding(
               padding: EdgeInsets.fromLTRB(
-                16,
+                hPad,
                 48,
-                16,
+                hPad,
                 MorphNavScope.bottomPaddingOf(context, extra: 24),
               ),
               child: const MorphEmptyState(
                 compact: true,
                 showCard: false,
                 icon: Icons.receipt_long_outlined,
-                title: '暂无匹配的交易流水，点击右下角「+」开始记录',
+                title: '暂无匹配的交易流水，点击「+」按钮开始记录',
               ),
             ),
           )
         else
           SliverPadding(
             padding: EdgeInsets.fromLTRB(
-              16,
+              hPad,
               0,
-              16,
+              hPad,
               MorphNavScope.bottomPaddingOf(context, extra: 24),
             ),
             sliver: SliverList.builder(

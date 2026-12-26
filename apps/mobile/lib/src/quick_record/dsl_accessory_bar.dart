@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart'
+    show MorphPill, MorphPillSize, MorphPillTone;
 
 import '../ledger_engine.dart';
 import '../ui_helpers.dart';
@@ -40,38 +42,43 @@ class DslAccessoryBar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 children: <Widget>[
                   if (engine.budgetPools.isEmpty && activeTags.isEmpty)
-                    ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      label: const Text('暂无预算池或专项标签'),
-                      onPressed: onToggleTagBar,
+                    Center(
+                      child: MorphPill(
+                        size: MorphPillSize.compact,
+                        tone: MorphPillTone.neutral,
+                        label: '暂无预算池或专项标签',
+                        onTap: onToggleTagBar,
+                      ),
                     ),
                   for (final pool in engine.budgetPools)
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
-                      child: ActionChip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text(dslTagForPool(pool)),
-                        onPressed: () {
-                          onInsertToken(' ${dslTagForPool(pool)} ');
-                          onToggleTagBar();
-                        },
+                      child: Center(
+                        child: MorphPill(
+                          size: MorphPillSize.compact,
+                          tone: MorphPillTone.neutral,
+                          label: dslTagForPool(pool),
+                          onTap: () {
+                            onInsertToken(' ${dslTagForPool(pool)} ');
+                            onToggleTagBar();
+                          },
+                        ),
                       ),
                     ),
                   for (final tag in activeTags)
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
-                      child: ActionChip(
-                        visualDensity: VisualDensity.compact,
-                        avatar: Icon(
-                          Icons.flag_outlined,
-                          size: 14,
-                          color: cs.secondary,
+                      child: Center(
+                        child: MorphPill(
+                          size: MorphPillSize.compact,
+                          tone: MorphPillTone.primary,
+                          icon: Icons.flag_outlined,
+                          label: '#${tag['name']}',
+                          onTap: () {
+                            onInsertToken(' #${tag['name']} ');
+                            onToggleTagBar();
+                          },
                         ),
-                        label: Text('#${tag['name']}'),
-                        onPressed: () {
-                          onInsertToken(' #${tag['name']} ');
-                          onToggleTagBar();
-                        },
                       ),
                     ),
                 ],

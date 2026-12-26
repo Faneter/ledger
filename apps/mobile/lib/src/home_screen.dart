@@ -371,11 +371,13 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
             engine.getPendingFxTransactions().length +
                 engine.getPendingRecurringRules(_selectedMonth).length;
         return AdaptiveMorphNavScaffold(
+          extendBodyBehindAppBar: true,
           appBar: MorphAppBar(
             automaticallyImplyLeading: false,
             centerTitle: false,
             titleSpacing: 12,
             scrolledUnderGlass: true,
+            scrolledUnderResetKey: _tabIndex,
             title: MorphAppBarTitleButton(
               icon: Icons.calendar_month_outlined,
               label: _selectedMonth,

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphEmptyState, showMorphDialog;
+import 'package:morph_ui/morph_ui.dart'
+    show MorphCard, MorphEmptyState, showMorphDialog;
 
 import '../ledger_engine.dart';
 import '../timeline/transaction_dialogs.dart';
@@ -83,42 +84,39 @@ class ProjectsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Card(
-          color: cs.secondaryContainer,
-          elevation: 0,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        '专项预算总览 (进行中 ${summary['active_count']} 个)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: cs.onSecondaryContainer,
-                        ),
+        MorphCard(
+          backgroundColor: cs.secondaryContainer,
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '专项预算总览 (进行中 ${summary['active_count']} 个)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: cs.onSecondaryContainer,
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '总目标 ¥${summary['total_target']} · 已支 ¥${summary['total_spent']} · 剩余 ¥${summary['total_remaining']}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: cs.onSecondaryContainer,
-                        ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '总目标 ¥${summary['total_target']} · 已支 ¥${summary['total_spent']} · 剩余 ¥${summary['total_remaining']}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSecondaryContainer,
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                FilledButton.icon(
-                  onPressed: () => _openProjectEditorDialog(context),
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text('新增专项'),
-                ),
-              ],
-            ),
+              ),
+              FilledButton.icon(
+                onPressed: () => _openProjectEditorDialog(context),
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('新增专项'),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -147,11 +145,10 @@ class ProjectsSection extends StatelessWidget {
     final remainingStr = tag['remaining_budget'] as String?;
     final remaining = double.tryParse(remainingStr ?? '') ?? 0;
 
-    return Card(
+    return MorphCard(
       margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
+      padding: const EdgeInsets.all(14),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Row(
@@ -254,7 +251,6 @@ class ProjectsSection extends StatelessWidget {
             ),
           ],
         ),
-      ),
     );
   }
 }

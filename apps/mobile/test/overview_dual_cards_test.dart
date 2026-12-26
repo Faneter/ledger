@@ -5,6 +5,7 @@ import 'package:geek_ledger_mobile/src/overview/daily_allowance_card.dart';
 import 'package:geek_ledger_mobile/src/overview_tab.dart';
 import 'package:geek_ledger_mobile/src/widgets/common_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:morph_ui/morph_ui.dart' show MorphCard;
 
 import 'test_helpers.dart';
 
@@ -202,20 +203,21 @@ void main() {
       final card2Rect = tester.getRect(find.byType(TodayDecisionCard));
       expect(card2Rect.top - card1Rect.bottom, closeTo(14.0, 0.1));
 
-      final card1Widget = tester.widget<Card>(
+      final card1Widget = tester.widget<MorphCard>(
         find.descendant(
           of: find.byType(MonthlyOverviewCard),
-          matching: find.byType(Card),
+          matching: find.byType(MorphCard),
         ),
       );
-      final card2Widget = tester.widget<Card>(
+      final card2Widget = tester.widget<MorphCard>(
         find.descendant(
           of: find.byType(TodayDecisionCard),
-          matching: find.byType(Card),
+          matching: find.byType(MorphCard),
         ),
       );
-      expect(card1Widget.color, card2Widget.color);
-      expect(card1Widget.shape, card2Widget.shape);
+      expect(card1Widget.backgroundColor, card2Widget.backgroundColor);
+      expect(card1Widget.borderRadius, card2Widget.borderRadius);
+      expect(card1Widget.padding, card2Widget.padding);
 
       // Rollover inline secondary text (NOT a capsule) + savings pill + pending hold badge on Card 1
       expect(find.text('含滚存 +¥120'), findsOneWidget);

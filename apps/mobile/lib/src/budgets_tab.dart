@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
+        MorphChromeInsetsScope,
         MorphEmptyState,
         MorphNavScope,
         MorphSectionHeader,
@@ -149,10 +152,17 @@ class _BudgetsTabState extends State<BudgetsTab> {
     final remDays = (dailySummary['remainingDays'] as num?)?.toInt() ?? 15;
     final monthTimeProgress = computeMonthTimeProgress(selectedMonth);
 
+    final hPad = math.max(16.0, (MediaQuery.sizeOf(context).width - 760) / 2);
+
     return Column(
       children: <Widget>[
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: EdgeInsets.fromLTRB(
+            hPad,
+            MorphChromeInsetsScope.topPaddingOf(context, extra: 12),
+            hPad,
+            8,
+          ),
           child: MorphSegmentedControl<int>(
             options: const <MorphSegmentOption<int>>[
               MorphSegmentOption<int>(
@@ -180,9 +190,9 @@ class _BudgetsTabState extends State<BudgetsTab> {
                     controller: _poolsScrollCtrl,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.fromLTRB(
-                      16,
+                      hPad,
                       4,
-                      16,
+                      hPad,
                       MorphNavScope.bottomPaddingOf(context, extra: 24),
                     ),
                     children: <Widget>[
@@ -200,8 +210,7 @@ class _BudgetsTabState extends State<BudgetsTab> {
                           compact: true,
                           icon: Icons.account_balance_wallet_outlined,
                           title: '暂无月度预算池',
-                          subtitle:
-                              '点击下方按钮创建预算池，或通过右下角「+ 记一笔」直接记账',
+                          subtitle: '点击下方按钮创建预算池，或通过「+」按钮直接记账',
                           actionLabel: '新建预算池',
                           actionIcon: Icons.add,
                           onAction: () => _openPoolEditorDialog(context),
@@ -229,9 +238,9 @@ class _BudgetsTabState extends State<BudgetsTab> {
                     controller: _projectsScrollCtrl,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.fromLTRB(
-                      16,
+                      hPad,
                       4,
-                      16,
+                      hPad,
                       MorphNavScope.bottomPaddingOf(context, extra: 24),
                     ),
                     children: <Widget>[

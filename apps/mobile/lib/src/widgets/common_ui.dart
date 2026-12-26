@@ -14,6 +14,7 @@ class LedgerBadge extends StatelessWidget {
     this.padding = const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
     this.borderRadius = 999,
     this.fontFeatures,
+    this.onTap,
   });
 
   final String label;
@@ -24,6 +25,7 @@ class LedgerBadge extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double borderRadius;
   final List<FontFeature>? fontFeatures;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -34,6 +36,7 @@ class LedgerBadge extends StatelessWidget {
       foregroundColor: foregroundColor,
       showBorder: false,
       padding: padding,
+      onTap: onTap,
       textStyle: TextStyle(
         fontSize: fontSize,
         fontWeight: fontWeight,

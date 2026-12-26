@@ -321,10 +321,6 @@ void main() {
       isTrue,
     );
     expect(
-      appWidget.theme!.cardTheme.shape,
-      isA<RoundedSuperellipseBorder>(),
-    );
-    expect(
       find.byType(MorphSegmentedControl<String>),
       findsNWidgets(4),
     );
@@ -696,18 +692,8 @@ void main() {
     expect(find.byType(MorphSheetScaffold), findsOneWidget);
     expect(
       find.descendant(
-        of: find.descendant(
-          of: find.byType(MorphSheetScaffold),
-          matching: find.byType(Material),
-        ),
-        matching: find.byType(ActionChip),
-      ),
-      findsNothing,
-    );
-    expect(
-      find.ancestor(
-        of: find.byType(ActionChip),
-        matching: find.byType(Material),
+        of: find.byType(MorphSheetScaffold),
+        matching: find.byType(MorphPill),
       ),
       findsAtLeastNWidgets(1),
     );
@@ -865,7 +851,7 @@ void main() {
     expect(find.byType(MorphSelectField<String>), findsOneWidget);
     expect(find.byType(MorphFilterChipBar<String>), findsWidgets);
 
-    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.tap(find.byTooltip('选择账单日期'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('选择账单日期'), findsOneWidget);

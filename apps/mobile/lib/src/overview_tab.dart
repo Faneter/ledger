@@ -1,6 +1,12 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphNavScope, MorphSheetScaffold, showMorphBottomSheet;
+    show
+        MorphChromeInsetsScope,
+        MorphNavScope,
+        MorphSheetScaffold,
+        showMorphBottomSheet;
 
 import 'ledger_engine.dart';
 import 'overview/daily_allowance_card.dart';
@@ -144,15 +150,18 @@ class OverviewTab extends StatelessWidget {
     final pendingHoldTotalText =
         (todayMetrics['monthlyPendingHoldTotal'] as String?) ?? '0.00';
 
+    final hPad = math.max(16.0, (MediaQuery.sizeOf(context).width - 760) / 2);
+
     return RefreshIndicator.adaptive(
+      edgeOffset: MorphChromeInsetsScope.topInsetOf(context),
       onRefresh: onPullSync,
       child: ListView(
         controller: scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
-          16,
-          12,
-          16,
+          hPad,
+          MorphChromeInsetsScope.topPaddingOf(context, extra: 12),
+          hPad,
           MorphNavScope.bottomPaddingOf(context, extra: 24),
         ),
         children: <Widget>[

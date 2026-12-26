@@ -2,6 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
         MorphDialogErrorBanner,
+        MorphPill,
+        MorphPillSize,
+        MorphPillTone,
         MorphSegmentOption,
         MorphSegmentedControl,
         MorphSheetScaffold,
@@ -330,10 +333,14 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
           });
         },
       ),
-      trailing: ActionChip(
-        avatar: const Icon(Icons.calendar_today_outlined, size: 15),
-        label: Text(_txDate.substring(5)),
-        onPressed: _pickDate,
+      trailing: MorphPill(
+        icon: Icons.calendar_today_outlined,
+        label: _txDate.substring(5),
+        size: MorphPillSize.compact,
+        tone: MorphPillTone.neutral,
+        tabularFigures: true,
+        tooltip: '选择账单日期',
+        onTap: _pickDate,
       ),
       contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       body: _mode == 'dsl'

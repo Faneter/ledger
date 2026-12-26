@@ -1,7 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphAppBar, MorphGroupedSection, MorphListTile;
+    show
+        MorphAppBar,
+        MorphGroupedDividerIndent,
+        MorphGroupedSection,
+        MorphListTile;
 
 import 'ledger_engine.dart';
 import 'platform_backup.dart';
@@ -332,6 +336,7 @@ class _SettingsPageState extends State<SettingsPage> {
           MorphGroupedSection(
             headerTitle: '数据备份与管理',
             headerIcon: Icons.sd_storage_outlined,
+            dividerIndentPreset: MorphGroupedDividerIndent.leadingIcon,
             children: <Widget>[
               MorphListTile(
                 icon: Icons.cloud_upload_outlined,
