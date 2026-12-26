@@ -66,7 +66,7 @@ class AppearanceSettingsSection extends StatelessWidget {
                     MorphSegmentOption<String>(
                       value: 'system',
                       icon: Icons.brightness_auto_outlined,
-                      label: '跟随系统',
+                      label: '自动',
                     ),
                     MorphSegmentOption<String>(
                       value: 'light',
@@ -258,7 +258,7 @@ class FxSettingsSection extends StatelessWidget {
                   decimal: true,
                 ),
                 decoration: const InputDecoration(
-                  labelText: '默认冻结比例 (%)',
+                  labelText: '冻结比例',
                   suffixText: '%',
                   border: OutlineInputBorder(),
                   isDense: true,
@@ -273,7 +273,7 @@ class FxSettingsSection extends StatelessWidget {
                   decimal: true,
                 ),
                 decoration: const InputDecoration(
-                  labelText: '默认返现比例 (%)',
+                  labelText: '返现比例',
                   suffixText: '%',
                   border: OutlineInputBorder(),
                   isDense: true,

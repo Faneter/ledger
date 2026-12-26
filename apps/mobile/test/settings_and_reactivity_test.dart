@@ -81,7 +81,7 @@ void main() {
     expect(appWidget.theme!.colorScheme.primary, isNot(monetPrimary));
 
     // Update FX settings from SettingsPage
-    final holdField = find.widgetWithText(TextField, '默认冻结比例 (%)');
+    final holdField = find.widgetWithText(TextField, '冻结比例');
     await tester.ensureVisible(holdField);
     await tester.enterText(holdField, '105');
     final fxSaveBtn = find.text('保存');
