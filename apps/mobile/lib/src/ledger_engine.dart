@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'engine/engine_platform_io.dart'
+    if (dart.library.js_interop) 'engine/engine_platform_web.dart'
+    as platform_io;
 import 'rust_bridge.dart';
 
 part 'engine/engine_helpers.dart';

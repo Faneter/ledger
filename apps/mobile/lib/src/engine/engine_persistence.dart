@@ -106,16 +106,14 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
     if (_suppressPersist || path == null || _isDisposed) return;
     if (_activePersistFuture != null) return;
     final gen = _persistGeneration;
-    if (gen <= _persistedGeneration && File(path).existsSync()) {
+    if (gen <= _persistedGeneration && platform_io.fileExistsSync(path)) {
       return;
     }
     final snapshot = _buildDiskSnapshotMap();
-    final future = Isolate.run(
-      () => _encodeAndWriteAtomicFileSync(
-        path,
-        snapshot,
-        '$path.$gen.bg.tmp',
-      ),
+    final future = platform_io.writeAtomicJsonInBackground(
+      path,
+      snapshot,
+      '$path.$gen.bg.tmp',
     );
     _activePersistFuture = future;
     future.then((_) {
@@ -147,7 +145,8 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
         await _activePersistFuture;
       } catch (_) {}
     }
-    if (_persistGeneration > _persistedGeneration || !File(path).existsSync()) {
+    if (_persistGeneration > _persistedGeneration ||
+        !platform_io.fileExistsSync(path)) {
       saveToDisk();
     }
   }
@@ -166,7 +165,7 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
     if (_suppressPersist || path == null) return;
     final gen = ++_persistGeneration;
     try {
-      _encodeAndWriteAtomicFileSync(
+      platform_io.writeAtomicJsonSync(
         path,
         _buildDiskSnapshotMap(),
         '$path.sync.tmp',
@@ -181,10 +180,8 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
     final path = _storageFilePath;
     if (path == null) return;
     try {
-      final file = File(path);
-      if (!file.existsSync()) return;
-      final raw = file.readAsStringSync().trim();
-      if (raw.isEmpty) return;
+      final raw = platform_io.readFileAsStringSync(path)?.trim();
+      if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw.replaceFirst('\uFEFF', ''));
       if (decoded is! Map) return;
       final map = Map<String, dynamic>.from(decoded);
