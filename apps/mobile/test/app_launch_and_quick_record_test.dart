@@ -8,7 +8,8 @@ import 'package:morph_ui/morph_ui.dart'
         MorphAlertDialog,
         MorphComposerTray,
         MorphDialogErrorBanner,
-        MorphFloatingComposer;
+        MorphFloatingComposer,
+        MorphGlassEffect;
 
 import 'test_helpers.dart';
 
@@ -100,11 +101,17 @@ void main() {
     await tester.tap(composerFinder);
     await tester.pumpAndSettle();
 
-    // Empty focused state shows only date pill + operator bar (no preview card yet)
+    // Empty focused state: optical shader inherited (glassEffect == null),
+    // unified top-left date pill labeled '今天', zero-scroll Scheme B bar,
+    // and no obsolete sandbox title or instructional hint.
     expect(find.text('❯_'), findsNothing);
     expect(
       tester.widget<MorphFloatingComposer>(composerFinder).hintText,
       '快速记一笔',
+    );
+    expect(
+      tester.widget<MorphFloatingComposer>(composerFinder).glassEffect,
+      isNull,
     );
     final composerFieldCtx = tester.element(
       find.descendant(of: composerFinder, matching: find.byType(TextField)),
@@ -114,16 +121,22 @@ void main() {
     expect(trayFinder, findsOneWidget);
     expect(tester.widget<MorphComposerTray>(trayFinder).useGlass, isTrue);
     expect(find.byTooltip('选择账单日期'), findsOneWidget);
+    expect(find.descendant(of: trayFinder, matching: find.text('今天')), findsOneWidget);
     expect(find.text('实时拆单沙盒'), findsNothing);
+    expect(find.text('点击商品名设 * 主商品，点击池子改绑'), findsNothing);
 
-    // Simplified operator bar: basic keys only, inserted without surrounding spaces
+    // Scheme B operator bar: uniform basic keys + $ + #标签, zero compound keys,
+    // and contextual 冻结 hidden until FX context is entered.
     expect(find.text('-='), findsNothing);
     expect(find.text('*='), findsNothing);
     expect(find.text('+='), findsNothing);
-    expect(find.text('+'), findsOneWidget);
-    expect(find.text('-'), findsOneWidget);
-    expect(find.text('*'), findsOneWidget);
-    expect(find.text('='), findsOneWidget);
+    expect(find.descendant(of: trayFinder, matching: find.text('+')), findsOneWidget);
+    expect(find.descendant(of: trayFinder, matching: find.text('-')), findsOneWidget);
+    expect(find.descendant(of: trayFinder, matching: find.text('*')), findsOneWidget);
+    expect(find.descendant(of: trayFinder, matching: find.text('=')), findsOneWidget);
+    expect(find.descendant(of: trayFinder, matching: find.text('\$')), findsOneWidget);
+    expect(find.descendant(of: trayFinder, matching: find.text('#标签')), findsOneWidget);
+    expect(find.descendant(of: trayFinder, matching: find.text('冻结')), findsNothing);
     await tester.tap(find.descendant(of: trayFinder, matching: find.text('-')));
     await tester.tap(find.descendant(of: trayFinder, matching: find.text('=')));
     await tester.pumpAndSettle();
@@ -134,11 +147,17 @@ void main() {
           .text,
       '-=',
     );
+    expect(
+      tester.widget<MorphFloatingComposer>(composerFinder).glassEffect,
+      MorphGlassEffect.blur,
+    );
 
     await tester.enterText(composerFinder, '牛奶 28 + 晾衣架 12 + 排针 15 = 50');
     await tester.pumpAndSettle();
 
-    expect(find.text('实时拆单沙盒'), findsOneWidget);
+    expect(find.text('实时拆单沙盒'), findsNothing);
+    expect(find.text('点击商品名设 * 主商品，点击池子改绑'), findsNothing);
+    expect(find.text('实付 ¥50.00'), findsOneWidget);
 
     final pinTarget = find.descendant(
       of: find.byType(MorphComposerTray),
@@ -167,14 +186,31 @@ void main() {
   testWidgets(
       'Mastercard FX pre-auth hold shows pending banner and settles via SettleFxDialog on clean engine',
       (WidgetTester tester) async {
-    await setPhoneViewport(tester);
+    // Contextual FX '冻结' key appears on narrow 360x800 viewport without overflow
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final engine = FlutterLedgerEngine();
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
 
     final composerFinder = find.byType(MorphFloatingComposer);
+    final trayFinder = find.byType(MorphComposerTray);
     await tester.tap(composerFinder);
     await tester.pumpAndSettle();
+    expect(find.descendant(of: trayFinder, matching: find.text('冻结')), findsNothing);
+    await tester.tap(find.descendant(of: trayFinder, matching: find.text('\$')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: trayFinder, matching: find.text('冻结')), findsOneWidget);
+    await tester.tap(find.descendant(of: trayFinder, matching: find.text('冻结')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<MorphFloatingComposer>(composerFinder).controller!.text,
+      '\$冻结',
+    );
+    expect(tester.takeException(), isNull);
+
     await tester.enterText(composerFinder, '4.32 USD GooglePlay 冻结');
     await tester.pumpAndSettle();
 
@@ -254,9 +290,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(composerFinder, '咖啡 18');
     await tester.pumpAndSettle();
-    expect(find.text('实时拆单沙盒'), findsOneWidget);
+    expect(find.text('实时拆单沙盒'), findsNothing);
+    expect(find.text('实付 ¥18.00'), findsOneWidget);
     expect(find.text('★ 主商品'), findsNothing);
     expect(find.text('原价 ¥18.00'), findsNothing);
+    expect(
+      tester.widget<MorphFloatingComposer>(composerFinder).glassEffect,
+      MorphGlassEffect.blur,
+    );
 
     await tester.tapAt(const Offset(180, 120));
     await tester.pumpAndSettle();
@@ -266,7 +307,8 @@ void main() {
     // Re-tapping composer restores live preview
     await tester.tap(composerFinder);
     await tester.pumpAndSettle();
-    expect(find.text('实时拆单沙盒'), findsOneWidget);
+    expect(find.text('实时拆单沙盒'), findsNothing);
+    expect(find.text('实付 ¥18.00'), findsOneWidget);
 
     // Invalid formula keeps tray open with error banner
     await tester.enterText(composerFinder, 'abc');
@@ -276,10 +318,14 @@ void main() {
     expect(find.byType(MorphComposerTray), findsOneWidget);
     expect(find.byType(MorphDialogErrorBanner), findsOneWidget);
 
-    // Clear button empties draft and hides trailing buttons
+    // Clear button empties draft, hides trailing buttons, and restores shader (null)
     await tester.tap(find.byTooltip('清空'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('清空'), findsNothing);
     expect(find.byTooltip('立即入账'), findsNothing);
+    expect(
+      tester.widget<MorphFloatingComposer>(composerFinder).glassEffect,
+      isNull,
+    );
   });
 }

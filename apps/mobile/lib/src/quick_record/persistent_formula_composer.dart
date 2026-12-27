@@ -4,11 +4,14 @@ import 'package:morph_ui/morph_ui.dart'
         MorphComposerTray,
         MorphDialogErrorBanner,
         MorphFloatingComposer,
+        MorphGlassEffect,
         MorphPill,
         MorphPillSize,
         MorphPillTone;
 
 import '../ledger_engine.dart';
+import '../ui_helpers.dart';
+import '../widgets/common_ui.dart';
 import 'dsl_accessory_bar.dart';
 import 'dsl_preview_card.dart';
 
@@ -225,6 +228,7 @@ class FormulaComposerBar extends StatelessWidget {
       controller: composer.textController,
       focusNode: composer.focusNode,
       tapRegionGroupId: FormulaComposerController.tapRegionGroupId,
+      glassEffect: composer.hasDraft ? MorphGlassEffect.blur : null,
       hintText: '快速记一笔',
       semanticLabel: '极速算式记账输入框',
       leading: leading,
@@ -290,48 +294,116 @@ class FormulaComposerTray extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final preview = composer.compilePreview(engine);
     final parsed = preview?['parsed'] as Map<String, dynamic>?;
-    final hasItems =
-        parsed != null && (parsed['items'] as List<dynamic>).isNotEmpty;
+    final parsedItems = parsed?['items'] as List<dynamic>? ?? const <dynamic>[];
+    final hasItems = parsed != null && parsedItems.isNotEmpty;
     final hasPreview = preview?['is_fx_detected'] == true || hasItems;
     final hasError = composer.errorMsg != null;
+    final hasDiscount =
+        (parsed?['payment_discount'] as String? ?? '0.00') != '0.00';
+    final isMultiItem = parsedItems.length > 1;
+    final rawText = composer.textController.text;
+    final isFxContext = preview?['is_fx_detected'] == true ||
+        rawText.contains('\$') ||
+        RegExp(
+          r'\b(USD|JPY|EUR|GBP|HKD|CAD|AUD|SGD|KRW)\b',
+          caseSensitive: false,
+        ).hasMatch(rawText);
+
+    final headerRow = Row(
+      children: <Widget>[
+        Expanded(
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              MorphPill(
+                size: MorphPillSize.regular,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+                tone: composer.isCustomDate
+                    ? MorphPillTone.primary
+                    : MorphPillTone.neutral,
+                icon: Icons.calendar_today_outlined,
+                label: composer.isCustomDate
+                    ? composer.txDate.substring(5)
+                    : '今天',
+                tabularFigures: true,
+                tooltip: '选择账单日期',
+                onTap: onPickDate,
+              ),
+              if (hasItems && (isMultiItem || hasDiscount))
+                LedgerBadge(
+                  label: formatAllocationMode(
+                    parsed['allocation_mode'] as String?,
+                  ),
+                  backgroundColor: cs.secondaryContainer,
+                  foregroundColor: cs.onSecondaryContainer,
+                  fontSize: 11,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (hasItems) ...<Widget>[
+          const SizedBox(width: 8),
+          Text(
+            '实付 ¥${parsed['total_net']}',
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: cs.primary,
+                ),
+          ),
+        ],
+      ],
+    );
 
     return MorphComposerTray(
       tapRegionGroupId: FormulaComposerController.tapRegionGroupId,
       maxHeightFactor: 0.55,
       useGlass: true,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      footerPadding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      footerPadding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       footer: DslAccessoryBar(
         engine: engine,
-        txDate: composer.txDate,
         showTagBar: composer.showTagBar,
-        onPickDate: onPickDate,
+        showFxFreeze: isFxContext,
         onToggleTagBar: composer.toggleTagBar,
         onInsertToken: composer.insertToken,
       ),
-      child: (!hasPreview && !hasError)
-          ? null
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                if (hasError)
-                  MorphDialogErrorBanner(
-                    message: composer.errorMsg,
-                    topSpacing: 0,
-                  ),
-                if (hasError && hasPreview) const SizedBox(height: 8),
-                if (hasPreview)
-                  DslSplitPreviewSection(
-                    engine: engine,
-                    preview: preview,
-                    onTogglePrimaryItem: composer.setPrimaryItemOverride,
-                    onPickItemTarget: onPickItemTarget,
-                  ),
-              ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          headerRow,
+          if (hasError || hasPreview) const SizedBox(height: 8),
+          if (hasError)
+            MorphDialogErrorBanner(
+              message: composer.errorMsg,
+              topSpacing: 0,
             ),
+          if (hasError && hasPreview) const SizedBox(height: 8),
+          if (hasPreview)
+            DslSplitPreviewSection(
+              engine: engine,
+              preview: preview,
+              onTogglePrimaryItem: composer.setPrimaryItemOverride,
+              onPickItemTarget: onPickItemTarget,
+            ),
+        ],
+      ),
     );
   }
 }

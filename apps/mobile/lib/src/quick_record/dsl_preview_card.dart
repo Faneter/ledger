@@ -71,7 +71,7 @@ class DslSplitPreviewSection extends StatelessWidget {
 
         // Live Split Preview Sandbox
         if (parsed != null && parsedItems.isNotEmpty) ...<Widget>[
-          if (preview?['is_fx_detected'] == true) const SizedBox(height: 10),
+          if (preview?['is_fx_detected'] == true) const SizedBox(height: 8),
           Builder(
             builder: (context) {
               final hasDiscount =
@@ -80,63 +80,16 @@ class DslSplitPreviewSection extends StatelessWidget {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: <Widget>[
-                            Text(
-                              '实时拆单沙盒',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelLarge
-                                  ?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                    color: cs.primary,
-                                  ),
-                            ),
-                            if (isMultiItem || hasDiscount)
-                              LedgerBadge(
-                                label: formatAllocationMode(
-                                  parsed['allocation_mode'] as String?,
-                                ),
-                                backgroundColor: cs.secondaryContainer,
-                                foregroundColor: cs.onSecondaryContainer,
-                                fontSize: 11,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '实付 ¥${parsed['total_net']}',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              color: cs.primary,
-                            ),
-                      ),
-                    ],
-                  ),
-                  if (hasDiscount || isMultiItem) ...<Widget>[
-                    const SizedBox(height: 4),
+                  if (hasDiscount) ...<Widget>[
                     Text(
-                      hasDiscount
-                          ? '原价 ¥${parsed['total_gross']} · 优惠 -¥${parsed['payment_discount']}${isMultiItem ? ' · 点商品名设主商品' : ''}'
-                          : '点击商品名设 * 主商品，点击池子改绑',
+                      '原价 ¥${parsed['total_gross']} · 优惠 -¥${parsed['payment_discount']}',
                       style: Theme.of(context)
                           .textTheme
                           .bodySmall
                           ?.copyWith(color: cs.onSurfaceVariant, fontSize: 11),
                     ),
+                    const SizedBox(height: 8),
                   ],
-                  const SizedBox(height: 10),
                   for (var i = 0; i < parsedItems.length; i++)
                     _DslPreviewItemTile(
                       engine: engine,
@@ -213,7 +166,7 @@ class _DslPreviewItemTile extends StatelessWidget {
 
     if (!showPrimaryBadge && !showGrossSubtitle) {
       return Container(
-        margin: EdgeInsets.only(bottom: isLast ? 0 : 8),
+        margin: EdgeInsets.only(bottom: isLast ? 0 : 6),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: containerDecoration,
         child: Row(
@@ -297,8 +250,8 @@ class _DslPreviewItemTile extends StatelessWidget {
     );
 
     return Container(
-      margin: EdgeInsets.only(bottom: isLast ? 0 : 8),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      margin: EdgeInsets.only(bottom: isLast ? 0 : 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: containerDecoration,
       child: Row(
         children: <Widget>[
