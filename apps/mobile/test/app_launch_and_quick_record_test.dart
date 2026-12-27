@@ -104,7 +104,7 @@ void main() {
     expect(find.text('❯_'), findsNothing);
     expect(
       tester.widget<MorphFloatingComposer>(composerFinder).hintText,
-      isNull,
+      '快速记一笔',
     );
     final composerFieldCtx = tester.element(
       find.descendant(of: composerFinder, matching: find.byType(TextField)),
@@ -112,9 +112,28 @@ void main() {
     expect(Theme.of(composerFieldCtx).inputDecorationTheme.filled, isFalse);
     final trayFinder = find.byType(MorphComposerTray);
     expect(trayFinder, findsOneWidget);
-    expect(tester.widget<MorphComposerTray>(trayFinder).useGlass, isFalse);
+    expect(tester.widget<MorphComposerTray>(trayFinder).useGlass, isTrue);
     expect(find.byTooltip('选择账单日期'), findsOneWidget);
     expect(find.text('实时拆单沙盒'), findsNothing);
+
+    // Simplified operator bar: basic keys only, inserted without surrounding spaces
+    expect(find.text('-='), findsNothing);
+    expect(find.text('*='), findsNothing);
+    expect(find.text('+='), findsNothing);
+    expect(find.text('+'), findsOneWidget);
+    expect(find.text('-'), findsOneWidget);
+    expect(find.text('*'), findsOneWidget);
+    expect(find.text('='), findsOneWidget);
+    await tester.tap(find.descendant(of: trayFinder, matching: find.text('-')));
+    await tester.tap(find.descendant(of: trayFinder, matching: find.text('=')));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<MorphFloatingComposer>(composerFinder)
+          .controller!
+          .text,
+      '-=',
+    );
 
     await tester.enterText(composerFinder, '牛奶 28 + 晾衣架 12 + 排针 15 = 50');
     await tester.pumpAndSettle();
@@ -236,6 +255,8 @@ void main() {
     await tester.enterText(composerFinder, '咖啡 18');
     await tester.pumpAndSettle();
     expect(find.text('实时拆单沙盒'), findsOneWidget);
+    expect(find.text('★ 主商品'), findsNothing);
+    expect(find.text('原价 ¥18.00'), findsNothing);
 
     await tester.tapAt(const Offset(180, 120));
     await tester.pumpAndSettle();

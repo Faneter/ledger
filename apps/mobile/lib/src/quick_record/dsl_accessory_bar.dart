@@ -36,15 +36,23 @@ class DslAccessoryBar extends StatelessWidget {
       children: <Widget>[
         if (showTagBar)
           SizedBox(
-            height: 38,
+            height: 42,
             child: ListView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(12, 0, 6, 6),
+              padding: const EdgeInsets.fromLTRB(12, 0, 6, 8),
               children: <Widget>[
                 if (engine.budgetPools.isEmpty && activeTags.isEmpty)
                   Center(
                     child: MorphPill(
-                      size: MorphPillSize.compact,
+                      size: MorphPillSize.regular,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 6,
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                       tone: MorphPillTone.neutral,
                       label: '暂无预算池或专项标签',
                       onTap: onToggleTagBar,
@@ -55,7 +63,15 @@ class DslAccessoryBar extends StatelessWidget {
                     padding: const EdgeInsets.only(right: 6),
                     child: Center(
                       child: MorphPill(
-                        size: MorphPillSize.compact,
+                        size: MorphPillSize.regular,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 6,
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                         tone: MorphPillTone.neutral,
                         label: dslTagForPool(pool),
                         onTap: () {
@@ -70,7 +86,15 @@ class DslAccessoryBar extends StatelessWidget {
                     padding: const EdgeInsets.only(right: 6),
                     child: Center(
                       child: MorphPill(
-                        size: MorphPillSize.compact,
+                        size: MorphPillSize.regular,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 6,
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                         tone: MorphPillTone.primary,
                         icon: Icons.flag_outlined,
                         label: '#${tag['name']}',
@@ -85,7 +109,7 @@ class DslAccessoryBar extends StatelessWidget {
             ),
           ),
         SizedBox(
-          height: 34,
+          height: 40,
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.only(left: 12, right: 6),
@@ -94,7 +118,15 @@ class DslAccessoryBar extends StatelessWidget {
                 padding: const EdgeInsets.only(right: 6),
                 child: Center(
                   child: MorphPill(
-                    size: MorphPillSize.compact,
+                    size: MorphPillSize.regular,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                     tone: isCustomDate
                         ? MorphPillTone.primary
                         : MorphPillTone.neutral,
@@ -106,24 +138,66 @@ class DslAccessoryBar extends StatelessWidget {
                   ),
                 ),
               ),
-              _tokenPill('+', () => onInsertToken(' + ')),
-              _tokenPill('-', () => onInsertToken('-')),
-              _tokenPill('*', () => onInsertToken(' *')),
-              _tokenPill('=', () => onInsertToken(' = ')),
-              _tokenPill('-=', () => onInsertToken(' -= ')),
-              _tokenPill('*=', () => onInsertToken(' *= ')),
-              _tokenPill('+=', () => onInsertToken(' += ')),
+              _operatorKey(context, '+', () => onInsertToken('+')),
+              _operatorKey(context, '-', () => onInsertToken('-')),
+              _operatorKey(context, '*', () => onInsertToken('*')),
+              _operatorKey(context, '=', () => onInsertToken('=')),
               _tokenPill(
                 '#标签',
                 onToggleTagBar,
                 highlighted: showTagBar,
               ),
-              _tokenPill('\$外币', () => onInsertToken(' \$')),
-              _tokenPill('冻结', () => onInsertToken(' 冻结')),
+              _tokenPill('\$外币', () => onInsertToken('\$')),
+              _tokenPill('冻结', () => onInsertToken('冻结')),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _operatorKey(
+    BuildContext context,
+    String symbol,
+    VoidCallback onTap,
+  ) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: Center(
+        child: Material(
+          color: cs.surfaceContainerHighest.withValues(
+            alpha: isDark ? 0.72 : 0.84,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(
+              width: 0.6,
+              color: cs.outlineVariant.withValues(alpha: 0.45),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              width: 34,
+              height: 34,
+              child: Center(
+                child: Text(
+                  symbol,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: cs.onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -136,7 +210,12 @@ class DslAccessoryBar extends StatelessWidget {
       padding: const EdgeInsets.only(right: 6),
       child: Center(
         child: MorphPill(
-          size: MorphPillSize.compact,
+          size: MorphPillSize.regular,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          textStyle: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+          ),
           tone: highlighted ? MorphPillTone.primary : MorphPillTone.neutral,
           label: label,
           onTap: onTap,

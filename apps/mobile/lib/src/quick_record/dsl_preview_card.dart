@@ -98,18 +98,19 @@ class DslSplitPreviewSection extends StatelessWidget {
                                     color: cs.primary,
                                   ),
                             ),
-                            LedgerBadge(
-                              label: formatAllocationMode(
-                                parsed['allocation_mode'] as String?,
+                            if (isMultiItem || hasDiscount)
+                              LedgerBadge(
+                                label: formatAllocationMode(
+                                  parsed['allocation_mode'] as String?,
+                                ),
+                                backgroundColor: cs.secondaryContainer,
+                                foregroundColor: cs.onSecondaryContainer,
+                                fontSize: 11,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
                               ),
-                              backgroundColor: cs.secondaryContainer,
-                              foregroundColor: cs.onSecondaryContainer,
-                              fontSize: 11,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                            ),
                           ],
                         ),
                       ),
@@ -142,6 +143,11 @@ class DslSplitPreviewSection extends StatelessWidget {
                       index: i,
                       item: parsedItems[i],
                       isLast: i == parsedItems.length - 1,
+                      showPrimaryBadge: isMultiItem,
+                      showGrossSubtitle: hasDiscount ||
+                          (parsedItems[i]['allocated_discount'] as String? ??
+                                  '0.00') !=
+                              '0.00',
                       onTogglePrimary: () {
                         final isPrimary =
                             parsedItems[i]['is_primary_item'] == true;
@@ -165,6 +171,8 @@ class _DslPreviewItemTile extends StatelessWidget {
     required this.index,
     required this.item,
     required this.isLast,
+    required this.showPrimaryBadge,
+    required this.showGrossSubtitle,
     required this.onTogglePrimary,
     required this.onPickTarget,
   });
@@ -173,13 +181,15 @@ class _DslPreviewItemTile extends StatelessWidget {
   final int index;
   final Map<String, dynamic> item;
   final bool isLast;
+  final bool showPrimaryBadge;
+  final bool showGrossSubtitle;
   final VoidCallback onTogglePrimary;
   final VoidCallback onPickTarget;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final isPrimary = item['is_primary_item'] == true;
+    final isPrimary = showPrimaryBadge && item['is_primary_item'] == true;
     final poolId = item['budget_pool_id'] as String?;
     final projectTagId = item['project_tag_id'] as String?;
     final projectTagName = projectTagNameById(engine, projectTagId);
@@ -188,72 +198,121 @@ class _DslPreviewItemTile extends StatelessWidget {
         : '💰 ${poolNameById(engine, poolId)}';
     final allocDiscount = item['allocated_discount'] as String? ?? '0.00';
 
+    final containerDecoration = BoxDecoration(
+      color: isPrimary
+          ? cs.primaryContainer.withValues(alpha: 0.38)
+          : cs.surfaceContainerHighest.withValues(alpha: 0.45),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(
+        width: 0.6,
+        color: isPrimary
+            ? cs.primary.withValues(alpha: 0.65)
+            : cs.outlineVariant.withValues(alpha: 0.55),
+      ),
+    );
+
+    if (!showPrimaryBadge && !showGrossSubtitle) {
+      return Container(
+        margin: EdgeInsets.only(bottom: isLast ? 0 : 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: containerDecoration,
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                item['item_name'] as String,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 8),
+            MorphPill(
+              label: '$poolLabel ▾',
+              size: MorphPillSize.compact,
+              backgroundColor: cs.secondaryContainer.withValues(alpha: 0.7),
+              foregroundColor: cs.onSecondaryContainer,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              onTap: onPickTarget,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '¥${item['item_net']}',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+                color: cs.primary,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final nameBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Flexible(
+              child: Text(
+                item['item_name'] as String,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (showPrimaryBadge) ...<Widget>[
+              const SizedBox(width: 6),
+              LedgerBadge(
+                label: isPrimary ? '★ 主商品' : '设为主商品',
+                backgroundColor:
+                    isPrimary ? cs.primary : cs.surfaceContainerHighest,
+                foregroundColor:
+                    isPrimary ? cs.onPrimary : cs.onSurfaceVariant,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 1,
+                ),
+              ),
+            ],
+          ],
+        ),
+        if (showGrossSubtitle) ...<Widget>[
+          const SizedBox(height: 4),
+          Text(
+            '原价 ¥${item['item_gross']}'
+            '${allocDiscount != '0.00' ? ' · 省 ¥$allocDiscount' : ''}',
+            style: TextStyle(
+              fontSize: 11,
+              color: cs.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ],
+    );
+
     return Container(
       margin: EdgeInsets.only(bottom: isLast ? 0 : 8),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: isPrimary
-            ? cs.primaryContainer.withValues(alpha: 0.38)
-            : cs.surfaceContainerHighest.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          width: 0.6,
-          color: isPrimary
-              ? cs.primary.withValues(alpha: 0.65)
-              : cs.outlineVariant.withValues(alpha: 0.55),
-        ),
-      ),
+      decoration: containerDecoration,
       child: Row(
         children: <Widget>[
           Expanded(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: onTogglePrimary,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Flexible(
-                          child: Text(
-                            item['item_name'] as String,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        LedgerBadge(
-                          label: isPrimary ? '★ 主商品' : '设为主商品',
-                          backgroundColor: isPrimary
-                              ? cs.primary
-                              : cs.surfaceContainerHighest,
-                          foregroundColor:
-                              isPrimary ? cs.onPrimary : cs.onSurfaceVariant,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 1,
-                          ),
-                        ),
-                      ],
+            child: showPrimaryBadge
+                ? InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: onTogglePrimary,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: nameBlock,
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '原价 ¥${item['item_gross']}'
-                      '${allocDiscount != '0.00' ? ' · 省 ¥$allocDiscount' : ''}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+                  )
+                : nameBlock,
           ),
           const SizedBox(width: 8),
           Column(
