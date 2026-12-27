@@ -98,10 +98,15 @@ void main() {
     await tester.pumpAndSettle();
 
     final composerFinder = find.byType(MorphFloatingComposer);
+    // Unexpanded & empty: inherits global optical shader (glassEffect == null)
+    expect(
+      tester.widget<MorphFloatingComposer>(composerFinder).glassEffect,
+      isNull,
+    );
     await tester.tap(composerFinder);
     await tester.pumpAndSettle();
 
-    // Empty focused state: optical shader inherited (glassEffect == null),
+    // Empty focused/expanded state: switches to frosted blur to match tray,
     // unified top-left date pill labeled '今天', zero-scroll Scheme B bar,
     // and no obsolete sandbox title or instructional hint.
     expect(find.text('❯_'), findsNothing);
@@ -111,7 +116,7 @@ void main() {
     );
     expect(
       tester.widget<MorphFloatingComposer>(composerFinder).glassEffect,
-      isNull,
+      MorphGlassEffect.blur,
     );
     final composerFieldCtx = tester.element(
       find.descendant(of: composerFinder, matching: find.byType(TextField)),
@@ -303,6 +308,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(MorphComposerTray), findsNothing);
     expect(find.text('咖啡 18'), findsOneWidget);
+    // Collapsed with draft text: stays frosted blur for legibility
+    expect(
+      tester.widget<MorphFloatingComposer>(composerFinder).glassEffect,
+      MorphGlassEffect.blur,
+    );
 
     // Re-tapping composer restores live preview
     await tester.tap(composerFinder);
@@ -318,11 +328,20 @@ void main() {
     expect(find.byType(MorphComposerTray), findsOneWidget);
     expect(find.byType(MorphDialogErrorBanner), findsOneWidget);
 
-    // Clear button empties draft, hides trailing buttons, and restores shader (null)
+    // Clear button empties draft & hides trailing buttons while still expanded (stays blur)
     await tester.tap(find.byTooltip('清空'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('清空'), findsNothing);
     expect(find.byTooltip('立即入账'), findsNothing);
+    expect(
+      tester.widget<MorphFloatingComposer>(composerFinder).glassEffect,
+      MorphGlassEffect.blur,
+    );
+
+    // Dismissing empty tray restores optical shader (null)
+    await tester.tapAt(const Offset(180, 120));
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphComposerTray), findsNothing);
     expect(
       tester.widget<MorphFloatingComposer>(composerFinder).glassEffect,
       isNull,

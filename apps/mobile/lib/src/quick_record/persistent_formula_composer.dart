@@ -228,7 +228,8 @@ class FormulaComposerBar extends StatelessWidget {
       controller: composer.textController,
       focusNode: composer.focusNode,
       tapRegionGroupId: FormulaComposerController.tapRegionGroupId,
-      glassEffect: composer.hasDraft ? MorphGlassEffect.blur : null,
+      glassEffect:
+          (composer.isExpanded || composer.hasDraft) ? MorphGlassEffect.blur : null,
       hintText: '快速记一笔',
       semanticLabel: '极速算式记账输入框',
       leading: leading,
