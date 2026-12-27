@@ -101,7 +101,18 @@ void main() {
     await tester.pumpAndSettle();
 
     // Empty focused state shows only date pill + operator bar (no preview card yet)
-    expect(find.byType(MorphComposerTray), findsOneWidget);
+    expect(find.text('❯_'), findsNothing);
+    expect(
+      tester.widget<MorphFloatingComposer>(composerFinder).hintText,
+      isNull,
+    );
+    final composerFieldCtx = tester.element(
+      find.descendant(of: composerFinder, matching: find.byType(TextField)),
+    );
+    expect(Theme.of(composerFieldCtx).inputDecorationTheme.filled, isFalse);
+    final trayFinder = find.byType(MorphComposerTray);
+    expect(trayFinder, findsOneWidget);
+    expect(tester.widget<MorphComposerTray>(trayFinder).useGlass, isFalse);
     expect(find.byTooltip('选择账单日期'), findsOneWidget);
     expect(find.text('实时拆单沙盒'), findsNothing);
 

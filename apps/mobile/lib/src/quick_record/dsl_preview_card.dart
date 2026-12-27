@@ -72,82 +72,86 @@ class DslSplitPreviewSection extends StatelessWidget {
         // Live Split Preview Sandbox
         if (parsed != null && parsedItems.isNotEmpty) ...<Widget>[
           if (preview?['is_fx_detected'] == true) const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: cs.outlineVariant),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          Text(
-                            '实时拆单沙盒',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelLarge
-                                ?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  color: cs.primary,
-                                ),
-                          ),
-                          LedgerBadge(
-                            label: formatAllocationMode(
-                              parsed['allocation_mode'] as String?,
+          Builder(
+            builder: (context) {
+              final hasDiscount =
+                  (parsed['payment_discount'] as String? ?? '0.00') != '0.00';
+              final isMultiItem = parsedItems.length > 1;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            Text(
+                              '实时拆单沙盒',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelLarge
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                    color: cs.primary,
+                                  ),
                             ),
-                            backgroundColor: cs.secondaryContainer,
-                            foregroundColor: cs.onSecondaryContainer,
-                            fontSize: 11,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
+                            LedgerBadge(
+                              label: formatAllocationMode(
+                                parsed['allocation_mode'] as String?,
+                              ),
+                              backgroundColor: cs.secondaryContainer,
+                              foregroundColor: cs.onSecondaryContainer,
+                              fontSize: 11,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
+                      const SizedBox(width: 8),
+                      Text(
+                        '实付 ¥${parsed['total_net']}',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              color: cs.primary,
+                            ),
+                      ),
+                    ],
+                  ),
+                  if (hasDiscount || isMultiItem) ...<Widget>[
+                    const SizedBox(height: 4),
                     Text(
-                      '实付 ¥${parsed['total_net']}',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: cs.primary,
-                          ),
+                      hasDiscount
+                          ? '原价 ¥${parsed['total_gross']} · 优惠 -¥${parsed['payment_discount']}${isMultiItem ? ' · 点商品名设主商品' : ''}'
+                          : '点击商品名设 * 主商品，点击池子改绑',
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: cs.onSurfaceVariant, fontSize: 11),
                     ),
                   ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '原价 ¥${parsed['total_gross']} · 优惠 -¥${parsed['payment_discount']} · 点击商品名设 * 主商品，点击池子改绑',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(color: cs.onSurfaceVariant, fontSize: 11),
-                ),
-                const SizedBox(height: 10),
-                for (var i = 0; i < parsedItems.length; i++)
-                  _DslPreviewItemTile(
-                    engine: engine,
-                    index: i,
-                    item: parsedItems[i],
-                    onTogglePrimary: () {
-                      final isPrimary =
-                          parsedItems[i]['is_primary_item'] == true;
-                      onTogglePrimaryItem(isPrimary ? -1 : i);
-                    },
-                    onPickTarget: () => onPickItemTarget(i, parsedItems[i]),
-                  ),
-              ],
-            ),
+                  const SizedBox(height: 10),
+                  for (var i = 0; i < parsedItems.length; i++)
+                    _DslPreviewItemTile(
+                      engine: engine,
+                      index: i,
+                      item: parsedItems[i],
+                      isLast: i == parsedItems.length - 1,
+                      onTogglePrimary: () {
+                        final isPrimary =
+                            parsedItems[i]['is_primary_item'] == true;
+                        onTogglePrimaryItem(isPrimary ? -1 : i);
+                      },
+                      onPickTarget: () => onPickItemTarget(i, parsedItems[i]),
+                    ),
+                ],
+              );
+            },
           ),
         ],
       ],
@@ -160,6 +164,7 @@ class _DslPreviewItemTile extends StatelessWidget {
     required this.engine,
     required this.index,
     required this.item,
+    required this.isLast,
     required this.onTogglePrimary,
     required this.onPickTarget,
   });
@@ -167,6 +172,7 @@ class _DslPreviewItemTile extends StatelessWidget {
   final FlutterLedgerEngine engine;
   final int index;
   final Map<String, dynamic> item;
+  final bool isLast;
   final VoidCallback onTogglePrimary;
   final VoidCallback onPickTarget;
 
@@ -183,15 +189,18 @@ class _DslPreviewItemTile extends StatelessWidget {
     final allocDiscount = item['allocated_discount'] as String? ?? '0.00';
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: EdgeInsets.only(bottom: isLast ? 0 : 8),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: isPrimary
-            ? cs.primaryContainer.withValues(alpha: 0.45)
-            : cs.surface,
-        borderRadius: BorderRadius.circular(10),
+            ? cs.primaryContainer.withValues(alpha: 0.38)
+            : cs.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: isPrimary ? cs.primary : cs.outlineVariant,
+          width: 0.6,
+          color: isPrimary
+              ? cs.primary.withValues(alpha: 0.65)
+              : cs.outlineVariant.withValues(alpha: 0.55),
         ),
       ),
       child: Row(

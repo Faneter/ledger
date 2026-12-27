@@ -39,7 +39,7 @@ class DslAccessoryBar extends StatelessWidget {
             height: 38,
             child: ListView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.fromLTRB(12, 0, 6, 6),
               children: <Widget>[
                 if (engine.budgetPools.isEmpty && activeTags.isEmpty)
                   Center(
@@ -88,6 +88,7 @@ class DslAccessoryBar extends StatelessWidget {
           height: 34,
           child: ListView(
             scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.only(left: 12, right: 6),
             children: <Widget>[
               Padding(
                 padding: const EdgeInsets.only(right: 6),

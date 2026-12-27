@@ -211,71 +211,76 @@ class FormulaComposerBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final Widget leading = !composer.isExpanded && composer.isCustomDate
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final Widget? leading = !composer.isExpanded && composer.isCustomDate
         ? MorphPill(
             size: MorphPillSize.compact,
             tone: MorphPillTone.primary,
             label: composer.txDate.substring(5),
             tabularFigures: true,
           )
-        : Text(
-            '❯_',
-            style: TextStyle(
-              color: cs.primary,
-              fontWeight: FontWeight.w700,
-              fontFamily: 'monospace',
-              fontSize: 13,
-            ),
-          );
+        : null;
 
-    return MorphFloatingComposer(
-      controller: composer.textController,
-      focusNode: composer.focusNode,
-      tapRegionGroupId: FormulaComposerController.tapRegionGroupId,
-      hintText: '记一笔：奶茶 15 或 A 28 + B 12 = 35',
-      semanticLabel: '极速算式记账输入框',
-      leading: leading,
-      trailing: composer.hasDraft
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                IconButton(
-                  tooltip: '清空',
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 28,
-                    height: 28,
+    return Theme(
+      data: theme.copyWith(
+        inputDecorationTheme: const InputDecorationTheme(
+          filled: false,
+          fillColor: Colors.transparent,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          isDense: true,
+          contentPadding: EdgeInsets.zero,
+        ),
+      ),
+      child: MorphFloatingComposer(
+        controller: composer.textController,
+        focusNode: composer.focusNode,
+        tapRegionGroupId: FormulaComposerController.tapRegionGroupId,
+        semanticLabel: '极速算式记账输入框',
+        leading: leading,
+        trailing: composer.hasDraft
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  IconButton(
+                    tooltip: '清空',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 28,
+                      height: 28,
+                    ),
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 17,
+                      color: cs.onSurfaceVariant,
+                    ),
+                    onPressed: composer.clearDraft,
                   ),
-                  icon: Icon(
-                    Icons.close_rounded,
-                    size: 17,
-                    color: cs.onSurfaceVariant,
+                  IconButton(
+                    tooltip: '立即入账',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 28,
+                      height: 28,
+                    ),
+                    icon: Icon(
+                      Icons.arrow_upward_rounded,
+                      size: 18,
+                      color: cs.primary,
+                    ),
+                    onPressed: onSubmit,
                   ),
-                  onPressed: composer.clearDraft,
-                ),
-                IconButton(
-                  tooltip: '立即入账',
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 28,
-                    height: 28,
-                  ),
-                  icon: Icon(
-                    Icons.arrow_upward_rounded,
-                    size: 18,
-                    color: cs.primary,
-                  ),
-                  onPressed: onSubmit,
-                ),
-              ],
-            )
-          : null,
-      onTap: composer.openComposer,
-      onChanged: composer.onTextChanged,
-      onSubmitted: (_) => onSubmit(),
+                ],
+              )
+            : null,
+        onTap: composer.openComposer,
+        onChanged: composer.onTextChanged,
+        onSubmitted: (_) => onSubmit(),
+      ),
     );
   }
 }
@@ -308,8 +313,9 @@ class FormulaComposerTray extends StatelessWidget {
     return MorphComposerTray(
       tapRegionGroupId: FormulaComposerController.tapRegionGroupId,
       maxHeightFactor: 0.55,
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-      footerPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      useGlass: false,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      footerPadding: const EdgeInsets.symmetric(vertical: 8),
       footer: DslAccessoryBar(
         engine: engine,
         txDate: composer.txDate,
