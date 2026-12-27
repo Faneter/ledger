@@ -182,7 +182,7 @@ Widget previewSettingsPage() {
 
 @Preview(
   group: '核心弹窗',
-  name: '快速记账 (DSL)',
+  name: '单笔表单记账',
   size: Size(412, 760),
 )
 Widget previewQuickRecordSheet() {
@@ -190,11 +190,7 @@ Widget previewQuickRecordSheet() {
   return _PreviewThemeShell(
     child: Scaffold(
       body: SafeArea(
-        child: QuickRecordSheet(
-          engine: engine,
-          initialMode: 'dsl',
-          initialDsl: '食堂 18 + 牛奶 6 - 3',
-        ),
+        child: QuickRecordSheet(engine: engine),
       ),
     ),
   );

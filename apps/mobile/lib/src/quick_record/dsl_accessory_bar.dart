@@ -5,141 +5,140 @@ import 'package:morph_ui/morph_ui.dart'
 import '../ledger_engine.dart';
 import '../ui_helpers.dart';
 
-/// Pinned keyboard accessory toolbar providing quick DSL syntax & `#tag` insertion.
+/// Compact keyboard accessory toolbar providing bill date selection and quick
+/// DSL syntax / `#tag` insertion inside `MorphComposerTray.footer`.
 class DslAccessoryBar extends StatelessWidget {
   const DslAccessoryBar({
     super.key,
     required this.engine,
+    required this.txDate,
     required this.showTagBar,
+    required this.onPickDate,
     required this.onToggleTagBar,
     required this.onInsertToken,
   });
 
   final FlutterLedgerEngine engine;
+  final String txDate;
   final bool showTagBar;
+  final VoidCallback onPickDate;
   final VoidCallback onToggleTagBar;
   final ValueChanged<String> onInsertToken;
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final activeTags =
         engine.projectTags.where((t) => t['is_active'] != false).toList();
+    final isCustomDate = txDate != getLocalTodayDateStr();
 
-    return Container(
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        border: Border(top: BorderSide(color: cs.outlineVariant)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (showTagBar)
-            SizedBox(
-              height: 44,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                children: <Widget>[
-                  if (engine.budgetPools.isEmpty && activeTags.isEmpty)
-                    Center(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (showTagBar)
+          SizedBox(
+            height: 38,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(bottom: 6),
+              children: <Widget>[
+                if (engine.budgetPools.isEmpty && activeTags.isEmpty)
+                  Center(
+                    child: MorphPill(
+                      size: MorphPillSize.compact,
+                      tone: MorphPillTone.neutral,
+                      label: '暂无预算池或专项标签',
+                      onTap: onToggleTagBar,
+                    ),
+                  ),
+                for (final pool in engine.budgetPools)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Center(
                       child: MorphPill(
                         size: MorphPillSize.compact,
                         tone: MorphPillTone.neutral,
-                        label: '暂无预算池或专项标签',
-                        onTap: onToggleTagBar,
+                        label: dslTagForPool(pool),
+                        onTap: () {
+                          onInsertToken(' ${dslTagForPool(pool)} ');
+                          onToggleTagBar();
+                        },
                       ),
                     ),
-                  for (final pool in engine.budgetPools)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Center(
-                        child: MorphPill(
-                          size: MorphPillSize.compact,
-                          tone: MorphPillTone.neutral,
-                          label: dslTagForPool(pool),
-                          onTap: () {
-                            onInsertToken(' ${dslTagForPool(pool)} ');
-                            onToggleTagBar();
-                          },
-                        ),
+                  ),
+                for (final tag in activeTags)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Center(
+                      child: MorphPill(
+                        size: MorphPillSize.compact,
+                        tone: MorphPillTone.primary,
+                        icon: Icons.flag_outlined,
+                        label: '#${tag['name']}',
+                        onTap: () {
+                          onInsertToken(' #${tag['name']} ');
+                          onToggleTagBar();
+                        },
                       ),
                     ),
-                  for (final tag in activeTags)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: Center(
-                        child: MorphPill(
-                          size: MorphPillSize.compact,
-                          tone: MorphPillTone.primary,
-                          icon: Icons.flag_outlined,
-                          label: '#${tag['name']}',
-                          onTap: () {
-                            onInsertToken(' #${tag['name']} ');
-                            onToggleTagBar();
-                          },
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          SizedBox(
-            height: 48,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              children: <Widget>[
-                _accessoryButton(cs, ' + ', () => onInsertToken(' + ')),
-                _accessoryButton(cs, ' - ', () => onInsertToken('-')),
-                _accessoryButton(cs, ' * ', () => onInsertToken(' *')),
-                _accessoryButton(cs, ' = ', () => onInsertToken(' = ')),
-                _accessoryButton(cs, ' -= ', () => onInsertToken(' -= ')),
-                _accessoryButton(cs, ' *= ', () => onInsertToken(' *= ')),
-                _accessoryButton(cs, ' += ', () => onInsertToken(' += ')),
-                _accessoryButton(
-                  cs,
-                  ' #标签 ',
-                  onToggleTagBar,
-                  highlighted: showTagBar,
-                ),
-                _accessoryButton(cs, ' \$外币 ', () => onInsertToken(' \$')),
-                _accessoryButton(cs, ' 冻结 ', () => onInsertToken(' 冻结')),
+                  ),
               ],
             ),
           ),
-        ],
-      ),
+        SizedBox(
+          height: 34,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Center(
+                  child: MorphPill(
+                    size: MorphPillSize.compact,
+                    tone: isCustomDate
+                        ? MorphPillTone.primary
+                        : MorphPillTone.neutral,
+                    icon: Icons.calendar_today_outlined,
+                    label: txDate.substring(5),
+                    tabularFigures: true,
+                    tooltip: '选择账单日期',
+                    onTap: onPickDate,
+                  ),
+                ),
+              ),
+              _tokenPill('+', () => onInsertToken(' + ')),
+              _tokenPill('-', () => onInsertToken('-')),
+              _tokenPill('*', () => onInsertToken(' *')),
+              _tokenPill('=', () => onInsertToken(' = ')),
+              _tokenPill('-=', () => onInsertToken(' -= ')),
+              _tokenPill('*=', () => onInsertToken(' *= ')),
+              _tokenPill('+=', () => onInsertToken(' += ')),
+              _tokenPill(
+                '#标签',
+                onToggleTagBar,
+                highlighted: showTagBar,
+              ),
+              _tokenPill('\$外币', () => onInsertToken(' \$')),
+              _tokenPill('冻结', () => onInsertToken(' 冻结')),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _accessoryButton(
-    ColorScheme cs,
+  Widget _tokenPill(
     String label,
     VoidCallback onTap, {
     bool highlighted = false,
   }) {
     return Padding(
       padding: const EdgeInsets.only(right: 6),
-      child: Material(
-        color: highlighted ? cs.primaryContainer : cs.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
+      child: Center(
+        child: MorphPill(
+          size: MorphPillSize.compact,
+          tone: highlighted ? MorphPillTone.primary : MorphPillTone.neutral,
+          label: label,
           onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Center(
-              child: Text(
-                label.trim(),
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                  color: highlighted ? cs.onPrimaryContainer : cs.onSurface,
-                ),
-              ),
-            ),
-          ),
         ),
       ),
     );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -44,7 +45,9 @@ Future<void> writeAtomicJsonInBackground(
   Map<String, dynamic> snapshot,
   String tmpPath,
 ) =>
-    Isolate.run(() => writeAtomicJsonSync(path, snapshot, tmpPath));
+    Zone.root.run(
+      () => Isolate.run(() => writeAtomicJsonSync(path, snapshot, tmpPath)),
+    );
 
 Future<Map<String, dynamic>> defaultJsonHttpPost(
   Uri uri,

@@ -3,7 +3,12 @@ import 'package:geek_ledger_mobile/main.dart';
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
 import 'package:geek_ledger_mobile/src/overview/daily_allowance_card.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:morph_ui/morph_ui.dart' show MorphAlertDialog;
+import 'package:morph_ui/morph_ui.dart'
+    show
+        MorphAlertDialog,
+        MorphComposerTray,
+        MorphDialogErrorBanner,
+        MorphFloatingComposer;
 
 import 'test_helpers.dart';
 
@@ -53,31 +58,29 @@ void main() {
     expect(find.byTooltip('记一笔'), findsOneWidget);
 
     // Navigate to Budgets & Projects page to verify empty budget pool & segmented tabs
+    expect(find.byType(MorphFloatingComposer), findsOneWidget);
     await tester.tap(find.text('预算与专项'));
     await tester.pumpAndSettle();
+    expect(find.byType(MorphFloatingComposer), findsOneWidget);
     expect(find.text('月度预算池'), findsOneWidget);
     expect(find.text('专项预算'), findsOneWidget);
     expect(find.text('暂无月度预算池'), findsOneWidget);
     expect(find.text('月度预算池水位 (0)'), findsOneWidget);
 
+    await tester.tap(find.text('流水与周期'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphFloatingComposer), findsOneWidget);
+
     await tester.tap(find.text('今日看板'));
     await tester.pumpAndSettle();
 
-    // Quick record works even when budgetPools is completely empty
-    await tester.tap(find.byTooltip('记一笔'));
+    // Persistent formula composer works even when budgetPools is completely empty
+    final composerFinder = find.byType(MorphFloatingComposer);
+    await tester.tap(composerFinder);
     await tester.pumpAndSettle();
-
-    final sheetField = find
-        .descendant(
-          of: find.byType(BottomSheet),
-          matching: find.byType(TextField),
-        )
-        .first;
-    await tester.enterText(sheetField, '晚餐牛肉面 22');
+    await tester.enterText(composerFinder, '晚餐牛肉面 22');
     await tester.pumpAndSettle();
-    final confirmBtn = find.text('确认入账 · ¥22.00');
-    await tester.ensureVisible(confirmBtn);
-    await tester.tap(confirmBtn);
+    await tester.tap(find.byTooltip('立即入账'));
     await tester.pumpAndSettle();
 
     expect(engine.transactions.length, 1);
@@ -86,32 +89,29 @@ void main() {
   });
 
   testWidgets(
-      'Half-screen Geek Formula BottomSheet supports live split preview and primary item toggle',
+      'Persistent MorphFloatingComposer and MorphComposerTray support live split preview and primary item toggle',
       (WidgetTester tester) async {
     await setPhoneViewport(tester);
     final engine = FlutterLedgerEngine(seedDemoData: true);
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('记一笔'));
+    final composerFinder = find.byType(MorphFloatingComposer);
+    await tester.tap(composerFinder);
     await tester.pumpAndSettle();
 
-    expect(find.text('极速算式'), findsOneWidget);
-    expect(find.text('可视化表单'), findsOneWidget);
+    // Empty focused state shows only date pill + operator bar (no preview card yet)
+    expect(find.byType(MorphComposerTray), findsOneWidget);
+    expect(find.byTooltip('选择账单日期'), findsOneWidget);
+    expect(find.text('实时拆单沙盒'), findsNothing);
 
-    final sheetField = find
-        .descendant(
-          of: find.byType(BottomSheet),
-          matching: find.byType(TextField),
-        )
-        .first;
-    await tester.enterText(sheetField, '牛奶 28 + 晾衣架 12 + 排针 15 = 50');
+    await tester.enterText(composerFinder, '牛奶 28 + 晾衣架 12 + 排针 15 = 50');
     await tester.pumpAndSettle();
 
     expect(find.text('实时拆单沙盒'), findsOneWidget);
 
     final pinTarget = find.descendant(
-      of: find.byType(BottomSheet),
+      of: find.byType(MorphComposerTray),
       matching: find.text('排针'),
     );
     await tester.ensureVisible(pinTarget);
@@ -119,9 +119,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('★ 主商品'), findsOneWidget);
 
-    final confirmBtn = find.text('确认入账 · ¥50.00');
-    await tester.ensureVisible(confirmBtn);
-    await tester.tap(confirmBtn);
+    await tester.tap(find.byTooltip('立即入账'));
     await tester.pumpAndSettle();
 
     expect(engine.transactions.length, 1);
@@ -132,6 +130,8 @@ void main() {
     expect(find.text('本月已省 ¥5.00'), findsOneWidget);
     expect(find.text('已支净额 ¥50.00'), findsOneWidget);
     expect(find.text('今日已花 ¥28.00'), findsOneWidget);
+    expect(find.byType(MorphComposerTray), findsNothing);
+    expect(find.byTooltip('清空'), findsNothing);
   });
 
   testWidgets(
@@ -142,22 +142,20 @@ void main() {
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('记一笔'));
+    final composerFinder = find.byType(MorphFloatingComposer);
+    await tester.tap(composerFinder);
+    await tester.pumpAndSettle();
+    await tester.enterText(composerFinder, '4.32 USD GooglePlay 冻结');
     await tester.pumpAndSettle();
 
-    final sheetField = find
-        .descendant(
-          of: find.byType(BottomSheet),
-          matching: find.byType(TextField),
-        )
-        .first;
-    await tester.enterText(sheetField, '4.32 USD GooglePlay 冻结');
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('已识别外币消费 (USD 4.32)'), findsOneWidget);
-    final confirmBtn = find.textContaining('确认入账 · ¥');
-    await tester.ensureVisible(confirmBtn);
-    await tester.tap(confirmBtn);
+    expect(
+      find.descendant(
+        of: find.byType(MorphComposerTray),
+        matching: find.textContaining('已识别外币消费 (USD 4.32)'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('立即入账'));
     await tester.pumpAndSettle();
 
     expect(
@@ -184,5 +182,72 @@ void main() {
       findsNothing,
     );
     expect(engine.getPendingFxTransactions(), isEmpty);
+  });
+
+  testWidgets(
+      'Action orb opens single-item VisualRecordForm directly, and composer preserves draft across dismissal and shows inline errors',
+      (WidgetTester tester) async {
+    await setPhoneViewport(tester);
+    final engine = FlutterLedgerEngine();
+    await tester.pumpWidget(GeekLedgerApp(engine: engine));
+    await tester.pumpAndSettle();
+
+    // Tapping + opens pure VisualRecordForm directly with no mode switcher
+    await tester.tap(find.byTooltip('记一笔'));
+    await tester.pumpAndSettle();
+    expect(find.text('交易金额'), findsOneWidget);
+    expect(find.text('极速算式'), findsNothing);
+    expect(find.text('可视化表单'), findsNothing);
+
+    await tester.enterText(
+      find
+          .descendant(
+            of: find.byType(BottomSheet),
+            matching: find.byType(TextField),
+          )
+          .first,
+      '35',
+    );
+    await tester.pumpAndSettle();
+    final submitBtn = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.text('立即入账'),
+    );
+    await tester.ensureVisible(submitBtn);
+    await tester.tap(submitBtn);
+    await tester.pumpAndSettle();
+    expect(engine.transactions.length, 1);
+
+    // Draft survives dismissing tray via scrim tap
+    final composerFinder = find.byType(MorphFloatingComposer);
+    await tester.tap(composerFinder);
+    await tester.pumpAndSettle();
+    await tester.enterText(composerFinder, '咖啡 18');
+    await tester.pumpAndSettle();
+    expect(find.text('实时拆单沙盒'), findsOneWidget);
+
+    await tester.tapAt(const Offset(180, 120));
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphComposerTray), findsNothing);
+    expect(find.text('咖啡 18'), findsOneWidget);
+
+    // Re-tapping composer restores live preview
+    await tester.tap(composerFinder);
+    await tester.pumpAndSettle();
+    expect(find.text('实时拆单沙盒'), findsOneWidget);
+
+    // Invalid formula keeps tray open with error banner
+    await tester.enterText(composerFinder, 'abc');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('立即入账'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MorphComposerTray), findsOneWidget);
+    expect(find.byType(MorphDialogErrorBanner), findsOneWidget);
+
+    // Clear button empties draft and hides trailing buttons
+    await tester.tap(find.byTooltip('清空'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('清空'), findsNothing);
+    expect(find.byTooltip('立即入账'), findsNothing);
   });
 }

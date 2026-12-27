@@ -5,6 +5,7 @@ import 'budgets_tab.dart';
 import 'ledger_engine.dart';
 import 'overview_tab.dart';
 import 'platform_backup.dart';
+import 'quick_record/persistent_formula_composer.dart';
 import 'quick_record_sheet.dart';
 import 'settings_page.dart';
 import 'timeline_tab.dart';
@@ -36,6 +37,8 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
   String? _projectFilterTagId;
   int _projectFilterNonce = 0;
   late EngineChangeNotifier _engineNotifier;
+  final FormulaComposerController _composer = FormulaComposerController();
+  late Listenable _shellListenable;
   final ScrollController _overviewScrollCtrl = ScrollController();
   final ValueNotifier<int> _timelineReselectSignal = ValueNotifier<int>(0);
   final ValueNotifier<int> _budgetsReselectSignal = ValueNotifier<int>(0);
@@ -115,6 +118,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     _selectedMonth = _resolveInitialMonth(widget.engine);
     widget.engine.ensureAutoRolloverForMonth(_selectedMonth);
     _engineNotifier = EngineChangeNotifier(widget.engine);
+    _shellListenable = Listenable.merge(<Listenable>[_engineNotifier, _composer]);
   }
 
   @override
@@ -123,6 +127,8 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     if (oldWidget.engine != widget.engine) {
       _engineNotifier.dispose();
       _engineNotifier = EngineChangeNotifier(widget.engine);
+      _shellListenable =
+          Listenable.merge(<Listenable>[_engineNotifier, _composer]);
     }
   }
 
@@ -131,6 +137,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     _overviewScrollCtrl.dispose();
     _timelineReselectSignal.dispose();
     _budgetsReselectSignal.dispose();
+    _composer.dispose();
     _engineNotifier.dispose();
     super.dispose();
   }
@@ -166,15 +173,62 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     });
   }
 
-  Future<void> _openQuickRecordSheet({
-    String initialMode = 'dsl',
-  }) async {
-    final engine = widget.engine;
-    final tx = await showQuickRecordModal(
-      context,
-      engine,
-      initialMode: initialMode,
+  void _submitFormulaComposer() {
+    final tx = _composer.submit(widget.engine);
+    if (tx == null || !mounted) return;
+    final h = tx['header'] as Map<String, dynamic>;
+    setState(() {
+      _selectedMonth = (h['tx_date'] as String).substring(0, 7);
+    });
+    showLedgerSnackBar(
+      _toastContext,
+      '已记账: ${h['merchant_or_note']} ¥${h['total_net']}',
+      tone: MorphToastTone.success,
     );
+  }
+
+  Future<void> _pickComposerDate() async {
+    final parsed =
+        DateTime.tryParse('${_composer.txDate}T00:00:00') ?? DateTime.now();
+    final picked = await showMorphDatePicker(
+      context: context,
+      initialDate: parsed,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+      title: '选择账单日期',
+      confirmLabel: '确定',
+      cancelLabel: '取消',
+      yearLabelBuilder: (y) => '$y年',
+      monthLabelBuilder: (m) => '$m月',
+      dayLabelBuilder: (d) => '$d日',
+    );
+    if (picked != null && mounted) {
+      _composer.setTxDate(getLocalTodayDateStr(picked));
+    }
+  }
+
+  Future<void> _pickComposerItemTarget(
+    int index,
+    Map<String, dynamic> item,
+  ) async {
+    final picked = await showTargetPickerSheet(
+      context,
+      widget.engine,
+      currentPoolId: item['budget_pool_id'] as String?,
+      currentProjectTagId: item['project_tag_id'] as String?,
+      title: '调整「${item['item_name']}」归属',
+    );
+    if (picked != null && mounted) {
+      _composer.setItemTargetOverride(index, picked);
+    }
+  }
+
+  Future<void> _openQuickRecordSheet() async {
+    if (_composer.isExpanded) {
+      _composer.dismissComposer();
+    }
+    final engine = widget.engine;
+    final tx = await showQuickRecordModal(context, engine);
     if (tx == null || !mounted) return;
     final h = tx['header'] as Map<String, dynamic>;
     setState(() {
@@ -250,6 +304,9 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
   }
 
   Future<void> _openSettings({bool focusSync = false}) async {
+    if (_composer.isExpanded) {
+      _composer.dismissComposer();
+    }
     final engine = widget.engine;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -364,7 +421,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     final cs = Theme.of(context).colorScheme;
 
     return ListenableBuilder(
-      listenable: _engineNotifier,
+      listenable: _shellListenable,
       child: _buildTabBody(engine),
       builder: (context, tabBody) {
         final pendingOverviewCount =
@@ -372,6 +429,19 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
                 engine.getPendingRecurringRules(_selectedMonth).length;
         return AdaptiveMorphNavScaffold(
           extendBodyBehindAppBar: true,
+          bottomAccessory: FormulaComposerBar(
+            composer: _composer,
+            onSubmit: _submitFormulaComposer,
+          ),
+          bottomAccessoryTray: FormulaComposerTray(
+            engine: engine,
+            composer: _composer,
+            onPickDate: _pickComposerDate,
+            onPickItemTarget: _pickComposerItemTarget,
+          ),
+          isBottomAccessoryExpanded: _composer.isExpanded,
+          onDismissBottomAccessory: _composer.dismissComposer,
+          hideAccessoryOnScroll: true,
           appBar: MorphAppBar(
             automaticallyImplyLeading: false,
             centerTitle: false,

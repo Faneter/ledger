@@ -35,7 +35,6 @@ class DslSplitPreviewSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         if (preview?['is_fx_detected'] == true) ...<Widget>[
-          const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -72,7 +71,7 @@ class DslSplitPreviewSection extends StatelessWidget {
 
         // Live Split Preview Sandbox
         if (parsed != null && parsedItems.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 12),
+          if (preview?['is_fx_detected'] == true) const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(

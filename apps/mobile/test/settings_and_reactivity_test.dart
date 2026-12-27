@@ -429,7 +429,7 @@ void main() {
     expect(resolvedCupertinoNav.useSuperellipse, isTrue);
     expect(resolvedCupertinoNav.scrollBehavior, MorphNavScrollBehavior.none);
     expect(
-      find.descendant(
+      find.ancestor(
         of: find.byType(MorphFloatingNavBar),
         matching: find.byType(BackdropGroup),
       ),
@@ -612,6 +612,19 @@ void main() {
       isTrue,
     );
     expect(
+      tester
+          .widget<AnimatedOpacity>(
+            find
+                .ancestor(
+                  of: find.byType(MorphFloatingComposer),
+                  matching: find.byType(AnimatedOpacity),
+                )
+                .first,
+          )
+          .opacity,
+      0.0,
+    );
+    expect(
       MorphNavScope.isMinimizedOf(
         tester.element(find.byType(CustomScrollView)),
       ),
@@ -624,6 +637,19 @@ void main() {
     expect(
       tester.widget<MorphFloatingNavBar>(find.byType(MorphFloatingNavBar)).compact,
       isFalse,
+    );
+    expect(
+      tester
+          .widget<AnimatedOpacity>(
+            find
+                .ancestor(
+                  of: find.byType(MorphFloatingComposer),
+                  matching: find.byType(AnimatedOpacity),
+                )
+                .first,
+          )
+          .opacity,
+      1.0,
     );
     expect(
       MorphNavScope.isMinimizedOf(
@@ -748,19 +774,30 @@ void main() {
       findsAtLeastNWidgets(1),
     );
 
-    // Simulate keyboard rising -> switch to visual form -> keyboard closing: state must persist
+    // Simulate keyboard rising -> switch to income & enter amount -> keyboard closing: state must persist
     tester.view.viewInsets = FakeViewPadding(
       bottom: 300.0 * tester.view.devicePixelRatio,
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('可视化表单'));
-    await tester.pumpAndSettle();
     expect(find.text('交易金额'), findsOneWidget);
+    await tester.tap(find.text('收入'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find
+          .descendant(
+            of: find.byType(BottomSheet),
+            matching: find.byType(TextField),
+          )
+          .first,
+      '42',
+    );
+    await tester.pumpAndSettle();
 
     tester.view.resetViewInsets();
     await tester.pumpAndSettle();
-    expect(find.text('交易金额'), findsOneWidget);
+    expect(find.text('收入金额'), findsOneWidget);
+    expect(find.text('42'), findsOneWidget);
 
     // Dismiss sheet
     await tester.tapAt(const Offset(180, 40));
@@ -856,10 +893,11 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
 
-    // Quick-record triggers MorphToast floating above MorphFloatingNavBar
-    await tester.tap(find.byTooltip('记一笔'));
+    // Persistent formula composer triggers MorphToast floating above composer & MorphFloatingNavBar
+    final composerFinder = find.byType(MorphFloatingComposer);
+    await tester.tap(composerFinder);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, '奶茶 15');
+    await tester.enterText(composerFinder, '奶茶 15');
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('立即入账'));
     await tester.pumpAndSettle();
@@ -868,7 +906,9 @@ void main() {
     final toastFinder = find.byType(MorphToast);
     expect(toastFinder, findsOneWidget);
     final toastRect = tester.getRect(toastFinder);
+    final composerRect = tester.getRect(composerFinder);
     final navRect = tester.getRect(find.byType(MorphFloatingNavBar));
+    expect(toastRect.bottom, lessThanOrEqualTo(composerRect.top));
     expect(toastRect.bottom, lessThanOrEqualTo(navRect.top));
 
     MorphToast.dismissActive();
@@ -1008,10 +1048,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    // QuickRecordSheet uses MorphSelectField, MorphFilterChipBar, and showMorphDatePicker
+    // QuickRecordSheet directly opens VisualRecordForm using MorphSelectField, MorphFilterChipBar, and showMorphDatePicker
     await tester.tap(find.byTooltip('记一笔'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('可视化表单'));
     await tester.pumpAndSettle();
     expect(find.byType(MorphSelectField<String>), findsOneWidget);
     expect(find.byType(MorphFilterChipBar<String>), findsWidgets);

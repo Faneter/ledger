@@ -5,36 +5,26 @@ import 'package:morph_ui/morph_ui.dart'
         MorphPill,
         MorphPillSize,
         MorphPillTone,
-        MorphSegmentOption,
-        MorphSegmentedControl,
         MorphSheetScaffold,
         showMorphBottomSheet,
         showMorphDatePicker;
 
 import 'ledger_engine.dart';
-import 'quick_record/dsl_accessory_bar.dart';
-import 'quick_record/dsl_preview_card.dart';
 import 'quick_record/visual_record_form.dart';
 import 'ui_helpers.dart';
 
-/// Opens the mobile "Geek Formula & Visual Record" bottom sheet.
+/// Opens the single-item visual transaction entry bottom sheet.
 /// Returns the created transaction map when submitted, or `null` if dismissed.
 Future<Map<String, dynamic>?> showQuickRecordModal(
   BuildContext context,
-  FlutterLedgerEngine engine, {
-  String initialMode = 'dsl',
-  String? initialDsl,
-}) {
+  FlutterLedgerEngine engine,
+) {
   return showMorphBottomSheet<Map<String, dynamic>>(
     context: context,
     maxHeightFactor: 0.88,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (ctx) => QuickRecordSheet(
-      engine: engine,
-      initialMode: initialMode,
-      initialDsl: initialDsl,
-    ),
+    builder: (ctx) => QuickRecordSheet(engine: engine),
   );
 }
 
@@ -42,32 +32,17 @@ class QuickRecordSheet extends StatefulWidget {
   const QuickRecordSheet({
     super.key,
     required this.engine,
-    this.initialMode = 'dsl',
-    this.initialDsl,
   });
 
   final FlutterLedgerEngine engine;
-  final String initialMode;
-  final String? initialDsl;
 
   @override
   State<QuickRecordSheet> createState() => _QuickRecordSheetState();
 }
 
 class _QuickRecordSheetState extends State<QuickRecordSheet> {
-  late String _mode;
   late String _txDate;
-
-  // DSL mode state
-  late final TextEditingController _dslCtrl;
-  final FocusNode _dslFocus = FocusNode();
-  bool _showTagBar = false;
-  int? _primaryItemOverrideIndex;
-  final Map<int, Map<String, String?>> _itemTargetOverrides =
-      <int, Map<String, String?>>{};
   String? _errorMsg;
-  String? _cachedPreviewKey;
-  Map<String, dynamic>? _cachedPreviewResult;
 
   // Visual mode state
   String _txType = 'EXPENSE';
@@ -84,9 +59,7 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
   @override
   void initState() {
     super.initState();
-    _mode = widget.initialMode;
     _txDate = getLocalTodayDateStr();
-    _dslCtrl = TextEditingController(text: widget.initialDsl ?? '');
     _fxHoldPctCtrl = TextEditingController(
       text: decimalRateToPercentText(
         widget.engine.settings['fx_default_hold_ratio'] ?? '1.020',
@@ -119,8 +92,6 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
 
   @override
   void dispose() {
-    _dslCtrl.dispose();
-    _dslFocus.dispose();
     _amountCtrl.dispose();
     _discountCtrl.dispose();
     _noteCtrl.dispose();
@@ -128,29 +99,6 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
     _fxHoldPctCtrl.dispose();
     _fxCashbackPctCtrl.dispose();
     super.dispose();
-  }
-
-  void _insertToken(String token) {
-    final text = _dslCtrl.text;
-    final sel = _dslCtrl.selection;
-    final int start;
-    final int end;
-    if (sel.isValid && sel.start >= 0 && sel.end <= text.length) {
-      start = sel.start;
-      end = sel.end;
-    } else {
-      start = text.length;
-      end = text.length;
-    }
-    final nextText = text.replaceRange(start, end, token);
-    _dslCtrl.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection.collapsed(offset: start + token.length),
-    );
-    _dslFocus.requestFocus();
-    setState(() {
-      _errorMsg = null;
-    });
   }
 
   Future<void> _pickDate() async {
@@ -171,80 +119,6 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
       setState(() {
         _txDate = getLocalTodayDateStr(picked);
       });
-    }
-  }
-
-  String _buildPreviewCacheKey(String raw) {
-    final sortedKeys = _itemTargetOverrides.keys.toList()..sort();
-    final overrideSig = sortedKeys
-        .map((k) {
-          final m = _itemTargetOverrides[k]!;
-          return '$k:${m['budget_pool_id'] ?? ''}:${m['project_tag_id'] ?? ''}';
-        })
-        .join(',');
-    return '${widget.engine.stateVersion}|$raw|$_primaryItemOverrideIndex|$overrideSig';
-  }
-
-  Map<String, dynamic>? _compilePreview() {
-    final raw = _dslCtrl.text.trim();
-    if (raw.isEmpty) {
-      _cachedPreviewKey = null;
-      _cachedPreviewResult = null;
-      return null;
-    }
-    final cacheKey = _buildPreviewCacheKey(raw);
-    if (_cachedPreviewKey == cacheKey) {
-      return _cachedPreviewResult;
-    }
-    try {
-      final result = widget.engine.previewDsl(
-        raw,
-        primaryItemOverrideIndex: _primaryItemOverrideIndex,
-        itemTargetOverrides:
-            _itemTargetOverrides.isEmpty ? null : _itemTargetOverrides,
-      );
-      _cachedPreviewKey = cacheKey;
-      _cachedPreviewResult = result;
-      return result;
-    } catch (_) {
-      _cachedPreviewKey = cacheKey;
-      _cachedPreviewResult = null;
-      return null;
-    }
-  }
-
-  Future<void> _pickItemTarget(int index, Map<String, dynamic> item) async {
-    final picked = await showTargetPickerSheet(
-      context,
-      widget.engine,
-      currentPoolId: item['budget_pool_id'] as String?,
-      currentProjectTagId: item['project_tag_id'] as String?,
-      title: '调整「${item['item_name']}」归属',
-    );
-    if (picked != null && mounted) {
-      setState(() {
-        _itemTargetOverrides[index] = picked;
-      });
-    }
-  }
-
-  void _submitDsl() {
-    final raw = _dslCtrl.text.trim();
-    if (raw.isEmpty) {
-      setState(() => _errorMsg = '请输入记账算式，例如：牛奶 28 + 晾衣架 12 + 排针 15 = 50');
-      return;
-    }
-    try {
-      final tx = widget.engine.recordFromDsl(
-        raw,
-        txDate: _txDate,
-        primaryItemOverrideIndex: _primaryItemOverrideIndex,
-        itemTargetOverrides:
-            _itemTargetOverrides.isEmpty ? null : _itemTargetOverrides,
-      );
-      Navigator.of(context).pop(tx);
-    } catch (e) {
-      setState(() => _errorMsg = e.toString());
     }
   }
 
@@ -305,34 +179,9 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final hasFooter = _errorMsg != null || _mode == 'dsl';
-
     return MorphSheetScaffold(
+      title: '记一笔',
       showCloseButton: false,
-      header: MorphSegmentedControl<String>(
-        compact: true,
-        showSelectedIcon: false,
-        options: const <MorphSegmentOption<String>>[
-          MorphSegmentOption<String>(
-            value: 'dsl',
-            icon: Icons.bolt_outlined,
-            label: '极速算式',
-          ),
-          MorphSegmentOption<String>(
-            value: 'visual',
-            icon: Icons.edit_note_outlined,
-            label: '可视化表单',
-          ),
-        ],
-        selectedValue: _mode,
-        onChanged: (mode) {
-          setState(() {
-            _mode = mode;
-            _errorMsg = null;
-          });
-        },
-      ),
       trailing: MorphPill(
         icon: Icons.calendar_today_outlined,
         label: _txDate.substring(5),
@@ -343,162 +192,42 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
         onTap: _pickDate,
       ),
       contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      body: _mode == 'dsl'
-          ? _buildDslWorkspace(cs)
-          : VisualRecordForm(
-              engine: widget.engine,
-              txType: _txType,
-              currency: _currency,
-              targetType: _targetType,
-              targetId: _targetId,
-              amountCtrl: _amountCtrl,
-              discountCtrl: _discountCtrl,
-              holdCnyCtrl: _holdCnyCtrl,
-              fxHoldPctCtrl: _fxHoldPctCtrl,
-              fxCashbackPctCtrl: _fxCashbackPctCtrl,
-              noteCtrl: _noteCtrl,
-              onTxTypeChanged: (next) {
-                setState(() {
-                  _txType = next;
-                  _errorMsg = null;
-                });
-              },
-              onCurrencyChanged: (next) => setState(() => _currency = next),
-              onTargetChanged: (type, id) {
-                setState(() {
-                  _targetType = type;
-                  _targetId = id;
-                });
-              },
-              onSubmit: _submitVisual,
-            ),
-      footer: hasFooter
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                if (_errorMsg != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                    child: MorphDialogErrorBanner(
-                      message: _errorMsg,
-                      topSpacing: 0,
-                    ),
-                  ),
-                if (_mode == 'dsl')
-                  DslAccessoryBar(
-                    engine: widget.engine,
-                    showTagBar: _showTagBar,
-                    onToggleTagBar: () =>
-                        setState(() => _showTagBar = !_showTagBar),
-                    onInsertToken: _insertToken,
-                  ),
-              ],
+      body: VisualRecordForm(
+        engine: widget.engine,
+        txType: _txType,
+        currency: _currency,
+        targetType: _targetType,
+        targetId: _targetId,
+        amountCtrl: _amountCtrl,
+        discountCtrl: _discountCtrl,
+        holdCnyCtrl: _holdCnyCtrl,
+        fxHoldPctCtrl: _fxHoldPctCtrl,
+        fxCashbackPctCtrl: _fxCashbackPctCtrl,
+        noteCtrl: _noteCtrl,
+        onTxTypeChanged: (next) {
+          setState(() {
+            _txType = next;
+            _errorMsg = null;
+          });
+        },
+        onCurrencyChanged: (next) => setState(() => _currency = next),
+        onTargetChanged: (type, id) {
+          setState(() {
+            _targetType = type;
+            _targetId = id;
+          });
+        },
+        onSubmit: _submitVisual,
+      ),
+      footer: _errorMsg != null
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: MorphDialogErrorBanner(
+                message: _errorMsg,
+                topSpacing: 0,
+              ),
             )
           : null,
-    );
-  }
-
-  Widget _buildDslWorkspace(ColorScheme cs) {
-    final preview = _compilePreview();
-    final parsed = preview?['parsed'] as Map<String, dynamic>?;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                '输入算式，支持凑单分摊、* 主商品、#标签 与 \$外币',
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: cs.onSurfaceVariant),
-              ),
-            ),
-            TextButton(
-              onPressed: () {
-                setState(() {
-                  _dslCtrl.text = '牛奶 28 + 晾衣架 12 + 排针 15 = 50';
-                  _primaryItemOverrideIndex = null;
-                  _itemTargetOverrides.clear();
-                  _errorMsg = null;
-                });
-              },
-              child: const Text('填入凑单示例'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: _dslCtrl,
-          focusNode: _dslFocus,
-          autofocus: true,
-          maxLines: 2,
-          minLines: 1,
-          textInputAction: TextInputAction.done,
-          onChanged: (_) => setState(() {
-            _errorMsg = null;
-          }),
-          onSubmitted: (_) => _submitDsl(),
-          decoration: InputDecoration(
-            prefixText: '❯_ ',
-            prefixStyle: TextStyle(
-              color: cs.primary,
-              fontWeight: FontWeight.bold,
-              fontFamily: 'monospace',
-            ),
-            hintText: '例: *单片机 35 #弹性 + 抽纸 15 #饮食 = 40',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-            suffixIcon: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (_dslCtrl.text.isNotEmpty)
-                  IconButton(
-                    tooltip: '清空',
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: () {
-                      _dslCtrl.clear();
-                      setState(() {
-                        _primaryItemOverrideIndex = null;
-                        _itemTargetOverrides.clear();
-                        _errorMsg = null;
-                      });
-                    },
-                  ),
-                IconButton(
-                  tooltip: '立即入账',
-                  icon: Icon(Icons.send_rounded, color: cs.primary),
-                  onPressed: _submitDsl,
-                ),
-              ],
-            ),
-          ),
-        ),
-        DslSplitPreviewSection(
-          engine: widget.engine,
-          preview: preview,
-          onTogglePrimaryItem: (nextIndex) {
-            setState(() {
-              _primaryItemOverrideIndex = nextIndex;
-            });
-          },
-          onPickItemTarget: _pickItemTarget,
-        ),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: _submitDsl,
-          icon: const Icon(Icons.check_rounded),
-          label: Text(
-            parsed != null
-                ? '确认入账 · ¥${parsed['total_net']}'
-                : '立即入账',
-          ),
-        ),
-      ],
     );
   }
 }
