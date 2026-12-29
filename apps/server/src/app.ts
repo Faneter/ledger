@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { URL } from 'node:url';
 import {
   Category,
@@ -11,13 +12,32 @@ import {
   parseQuickInputDsl,
 } from '@ledger/core';
 import { LedgerRepository } from '@ledger/db';
+import {
+  authenticateRequest,
+  isAuthorizedForPath,
+  type AuthConfig,
+} from './auth.js';
+import { SnapshotManager } from './snapshots.js';
+import { handleMcpHttpRequest } from './mcp.js';
 
 export interface LedgerServerOptions {
   dbPath?: string;
   nodeId?: string;
   clientDistDir?: string;
+  serveStatic?: boolean;
   currentYearMonth?: string;
   currentDate?: string;
+  apiKey?: string;
+  mcpApiKey?: string;
+  requireAuth?: boolean;
+  mcpReadOnly?: boolean;
+  enableTestEndpoints?: boolean;
+  corsOrigins?: string[] | '*';
+  backupDir?: string;
+  maxSnapshots?: number;
+  autoBackupIntervalMinutes?: number;
+  maxBodyBytes?: number;
+  maxReseedBodyBytes?: number;
 }
 
 export interface InjectRequest {
@@ -76,8 +96,43 @@ export function createLedgerServer(
   const dbPath = options.dbPath ?? ':memory:';
   const nodeId = options.nodeId ?? 'server-master';
   const clientDistDir = options.clientDistDir;
+  const serveStatic =
+    options.serveStatic !== undefined
+      ? options.serveStatic
+      : Boolean(clientDistDir);
+  const enableTestEndpoints = Boolean(options.enableTestEndpoints);
+  const mcpReadOnly = Boolean(options.mcpReadOnly);
+  const corsOrigins: string[] | '*' = options.corsOrigins ?? '*';
+  const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;
+  const maxReseedBodyBytes = options.maxReseedBodyBytes ?? 20 * 1024 * 1024;
+
+  const authConfig: AuthConfig = {
+    apiKey: options.apiKey,
+    mcpApiKey: options.mcpApiKey,
+    requireAuth: options.requireAuth,
+  };
+
+  const snapshotManager = options.backupDir
+    ? new SnapshotManager(options.backupDir, options.maxSnapshots ?? 20)
+    : null;
 
   let repo = new LedgerRepository(dbPath, nodeId);
+
+  let autoBackupTimer: NodeJS.Timeout | null = null;
+  if (
+    snapshotManager &&
+    options.autoBackupIntervalMinutes &&
+    options.autoBackupIntervalMinutes > 0
+  ) {
+    autoBackupTimer = setInterval(() => {
+      try {
+        snapshotManager.createSnapshot(repo, 'scheduled');
+      } catch (err) {
+        console.error('[LedgerServer] Scheduled backup failed:', err);
+      }
+    }, options.autoBackupIntervalMinutes * 60_000);
+    autoBackupTimer.unref?.();
+  }
 
   // 初始化或读取服务器纪元标识 serverEpochId
   let serverEpochId: string;
@@ -101,6 +156,39 @@ export function createLedgerServer(
 
   let serverInstance: http.Server | null = null;
 
+  function getCorsHeaders(
+    reqHeaders: Record<string, string | string[] | undefined>
+  ): Record<string, string> {
+    const out: Record<string, string> = {
+      'Access-Control-Allow-Methods':
+        'GET, POST, PUT, DELETE, OPTIONS, PATCH',
+      'Access-Control-Allow-Headers':
+        'Content-Type, Authorization, X-API-Key, X-Requested-With, X-Node-Id, Mcp-Session-Id',
+      'Access-Control-Expose-Headers': 'Mcp-Session-Id',
+    };
+    if (corsOrigins === '*') {
+      out['Access-Control-Allow-Origin'] = '*';
+      return out;
+    }
+    const rawOrigin = reqHeaders.origin ?? reqHeaders.Origin;
+    const origin = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
+    if (origin && corsOrigins.includes(origin)) {
+      out['Access-Control-Allow-Origin'] = origin;
+      out['Vary'] = 'Origin';
+    }
+    return out;
+  }
+
+  function applyCorsHeaders(
+    req: http.IncomingMessage,
+    res: http.ServerResponse
+  ): void {
+    const cors = getCorsHeaders(req.headers);
+    for (const [k, v] of Object.entries(cors)) {
+      res.setHeader(k, v);
+    }
+  }
+
   async function dispatch(req: {
     method: string;
     pathname: string;
@@ -108,10 +196,29 @@ export function createLedgerServer(
     body: any;
     headers: Record<string, string>;
   }): Promise<DispatchResult> {
-    const { method, pathname, query, body } = req;
+    const { method, pathname, query, body, headers } = req;
+
+    const auth = authenticateRequest(headers, authConfig);
+    const authCheck = isAuthorizedForPath(pathname, auth);
+    if (!authCheck.ok) {
+      return {
+        statusCode: authCheck.statusCode ?? 401,
+        headers:
+          authCheck.statusCode === 401
+            ? { 'WWW-Authenticate': 'Bearer' }
+            : undefined,
+        body: { error: authCheck.error ?? 'Unauthorized' },
+      };
+    }
 
     // 1. GET /api/health
     if (method === 'GET' && pathname === '/api/health') {
+      if (auth.authEnabled && auth.role !== 'admin') {
+        return {
+          statusCode: 200,
+          body: { status: 'ok' },
+        };
+      }
       const oplogs = repo.getOpLogs();
       return {
         statusCode: 200,
@@ -315,7 +422,8 @@ export function createLedgerServer(
 
     // 14. POST /api/sync/exchange
     if (method === 'POST' && pathname === '/api/sync/exchange') {
-      const { sinceHlc, ops, expectedServerEpochId } = (body as any) || {};
+      const { sinceHlc, ops, expectedServerEpochId, includeFullBundle } =
+        (body as any) || {};
       if (
         typeof expectedServerEpochId === 'string' &&
         expectedServerEpochId.length > 0 &&
@@ -341,17 +449,25 @@ export function createLedgerServer(
               .prepare('SELECT * FROM sync_oplog WHERE hlc > ? ORDER BY hlc ASC')
               .all(sinceHlc) as unknown as SyncOpLogEntry[])
           : repo.getOpLogs();
+        const latestRow = repo.db
+          .prepare('SELECT MAX(hlc) as latest FROM sync_oplog')
+          .get() as { latest: string | null } | undefined;
+
+        const payload: Record<string, unknown> = {
+          serverNodeId: repo.nodeId,
+          serverEpochId,
+          appliedCount,
+          serverOps,
+          conflicts: repo.getConflicts(),
+          latestHlc: latestRow?.latest ?? null,
+        };
+        if (includeFullBundle !== false) {
+          payload.fullBundle = repo.exportFullSyncBundle();
+        }
 
         return {
           statusCode: 200,
-          body: {
-            serverNodeId: repo.nodeId,
-            serverEpochId,
-            appliedCount,
-            serverOps,
-            conflicts: repo.getConflicts(),
-            fullBundle: repo.exportFullSyncBundle(),
-          },
+          body: payload,
         };
       } catch (err) {
         return {
@@ -375,6 +491,17 @@ export function createLedgerServer(
         };
       }
       try {
+        let backupSnapshotId: string | null = null;
+        if (
+          snapshotManager &&
+          (repo.getAllTransactions(true).length > 0 ||
+            repo.getOpLogs().length > 0)
+        ) {
+          backupSnapshotId = snapshotManager.createSnapshot(
+            repo,
+            'pre-reseed'
+          ).id;
+        }
         repo.reseedFromBundle(bundle);
         return {
           statusCode: 200,
@@ -383,6 +510,7 @@ export function createLedgerServer(
             serverEpochId,
             oplogCount: repo.getOpLogs().length,
             transactionsCount: repo.getAllTransactions(false).length,
+            backupSnapshotId,
           },
         };
       } catch (err) {
@@ -393,8 +521,14 @@ export function createLedgerServer(
       }
     }
 
-    // 16. POST /api/sync/simulate-crash
+    // 16. POST /api/sync/simulate-crash (only enabled when enableTestEndpoints=true)
     if (method === 'POST' && pathname === '/api/sync/simulate-crash') {
+      if (!enableTestEndpoints) {
+        return {
+          statusCode: 404,
+          body: { error: `Endpoint not found: ${method} ${pathname}` },
+        };
+      }
       try {
         repo.close();
         if (dbPath && dbPath !== ':memory:') {
@@ -434,6 +568,90 @@ export function createLedgerServer(
         statusCode: 200,
         body: repo.exportFullSyncBundle(),
       };
+    }
+
+    // 17b. Snapshot management endpoints (/api/snapshots*)
+    if (pathname === '/api/snapshots' || pathname.startsWith('/api/snapshots/')) {
+      if (!snapshotManager) {
+        return {
+          statusCode: 503,
+          body: { error: 'Snapshots are disabled (BACKUP_DIR not configured)' },
+        };
+      }
+
+      if (method === 'GET' && pathname === '/api/snapshots') {
+        return {
+          statusCode: 200,
+          body: { snapshots: snapshotManager.listSnapshots() },
+        };
+      }
+
+      if (method === 'POST' && pathname === '/api/snapshots') {
+        const reason =
+          typeof (body as any)?.reason === 'string'
+            ? (body as any).reason
+            : 'manual';
+        try {
+          const snapshot = snapshotManager.createSnapshot(repo, reason);
+          return {
+            statusCode: 200,
+            body: { snapshot },
+          };
+        } catch (err) {
+          return {
+            statusCode: 500,
+            body: { error: err instanceof Error ? err.message : String(err) },
+          };
+        }
+      }
+
+      const snapRestoreMatch = pathname.match(
+        /^\/api\/snapshots\/([^/]+)\/restore$/
+      );
+      if (method === 'POST' && snapRestoreMatch) {
+        const id = decodeURIComponent(snapRestoreMatch[1]);
+        try {
+          const result = snapshotManager.restoreSnapshot(repo, id);
+          if (!result) {
+            return {
+              statusCode: 404,
+              body: { error: `Snapshot "${id}" not found` },
+            };
+          }
+          return {
+            statusCode: 200,
+            body: {
+              restored: true,
+              snapshot: result.restored,
+              safetyBackup: result.safetyBackup,
+              serverEpochId,
+              oplogCount: repo.getOpLogs().length,
+              transactionsCount: repo.getAllTransactions(false).length,
+            },
+          };
+        } catch (err) {
+          return {
+            statusCode: 400,
+            body: { error: err instanceof Error ? err.message : String(err) },
+          };
+        }
+      }
+
+      const snapGetMatch = pathname.match(/^\/api\/snapshots\/([^/]+)$/);
+      if (method === 'GET' && snapGetMatch) {
+        const id = decodeURIComponent(snapGetMatch[1]);
+        const found = snapshotManager.getSnapshotBundle(id);
+        if (!found) {
+          return {
+            statusCode: 404,
+            body: { error: `Snapshot "${id}" not found` },
+          };
+        }
+        return {
+          statusCode: 200,
+          body: found,
+        };
+      }
     }
 
     // 附加只读接口便于查询
@@ -601,17 +819,40 @@ export function createLedgerServer(
       };
     }
 
-    // 静态文件与 SPA History Fallback
-    if (clientDistDir) {
-      const safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
-      let targetPath = path.join(clientDistDir, safePath);
+    // 静态文件与 SPA History Fallback（严格限定在 clientDistDir 根目录内）
+    if (serveStatic && clientDistDir) {
+      let decodedPathname = pathname;
+      try {
+        decodedPathname = decodeURIComponent(pathname);
+      } catch {
+        return { statusCode: 400, body: { error: 'Invalid URL path encoding' } };
+      }
+
+      const rootDir = path.resolve(clientDistDir);
+      const rootPrefix = rootDir.endsWith(path.sep)
+        ? rootDir
+        : rootDir + path.sep;
+      const relativeTarget = decodedPathname.replace(/^[/\\]+/, '');
+      let targetPath = path.resolve(rootDir, relativeTarget);
+
+      if (targetPath !== rootDir && !targetPath.startsWith(rootPrefix)) {
+        return {
+          statusCode: 403,
+          body: { error: 'Forbidden' },
+        };
+      }
+
       if (fs.existsSync(targetPath) && fs.statSync(targetPath).isDirectory()) {
         targetPath = path.join(targetPath, 'index.html');
       }
       if (!fs.existsSync(targetPath)) {
-        targetPath = path.join(clientDistDir, 'index.html');
+        targetPath = path.join(rootDir, 'index.html');
       }
-      if (fs.existsSync(targetPath) && fs.statSync(targetPath).isFile()) {
+      if (
+        (targetPath === rootDir || targetPath.startsWith(rootPrefix)) &&
+        fs.existsSync(targetPath) &&
+        fs.statSync(targetPath).isFile()
+      ) {
         return {
           isStatic: true,
           filePath: targetPath,
@@ -687,16 +928,7 @@ export function createLedgerServer(
 
       return new Promise((resolve, reject) => {
         const srv = http.createServer(async (req, res) => {
-          // CORS 跨域响应头设置
-          res.setHeader('Access-Control-Allow-Origin', '*');
-          res.setHeader(
-            'Access-Control-Allow-Methods',
-            'GET, POST, PUT, DELETE, OPTIONS, PATCH'
-          );
-          res.setHeader(
-            'Access-Control-Allow-Headers',
-            'Content-Type, Authorization, X-Requested-With, X-Node-Id'
-          );
+          applyCorsHeaders(req, res);
 
           if (req.method === 'OPTIONS') {
             res.statusCode = 204;
@@ -704,28 +936,107 @@ export function createLedgerServer(
             return;
           }
 
+          const hostHeader = req.headers.host || `localhost:${port}`;
+          const rawUrl = req.url ?? '/';
+          const urlObj = new URL(rawUrl, `http://${hostHeader}`);
+          const pathname = urlObj.pathname;
+          const method = (req.method ?? 'GET').toUpperCase();
+
+          // Reject raw path traversal before URL normalization collapses `..`
+          if (serveStatic && !pathname.startsWith('/api') && pathname !== '/mcp') {
+            const pathPart = rawUrl.split('?')[0];
+            let decodedRaw = pathPart;
+            try {
+              decodedRaw = decodeURIComponent(pathPart);
+            } catch {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ error: 'Invalid URL path encoding' }));
+              return;
+            }
+            if (/(^|[/\\])\.\.([/\\]|$)/.test(decodedRaw)) {
+              res.statusCode = 403;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ error: 'Forbidden' }));
+              return;
+            }
+          }
+
+          // Stream request body with strict byte cap
           let bodyData: any = undefined;
-          if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method ?? '')) {
+          if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+            const limit =
+              pathname === '/api/sync/reseed' ? maxReseedBodyBytes : maxBodyBytes;
             const chunks: Buffer[] = [];
+            let totalBytes = 0;
+            let tooLarge = false;
             for await (const chunk of req) {
-              chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+              const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+              totalBytes += buf.length;
+              if (totalBytes > limit) {
+                tooLarge = true;
+                break;
+              }
+              chunks.push(buf);
+            }
+            if (tooLarge) {
+              res.statusCode = 413;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(
+                JSON.stringify({
+                  error: `Payload Too Large: request body exceeds ${limit} bytes`,
+                })
+              );
+              return;
             }
             const rawBody = Buffer.concat(chunks).toString('utf-8');
             if (rawBody.trim().length > 0) {
               try {
                 bodyData = JSON.parse(rawBody);
               } catch {
-                bodyData = rawBody;
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                if (pathname === '/mcp') {
+                  res.end(
+                    JSON.stringify({
+                      jsonrpc: '2.0',
+                      error: { code: -32700, message: 'Parse error: invalid JSON' },
+                      id: null,
+                    })
+                  );
+                } else {
+                  res.end(JSON.stringify({ error: 'Invalid JSON request body' }));
+                }
+                return;
               }
             }
           }
 
-          const hostHeader = req.headers.host || `localhost:${port}`;
-          const urlObj = new URL(req.url ?? '/', `http://${hostHeader}`);
+          // Remote MCP endpoint (Streamable HTTP, stateless)
+          if (pathname === '/mcp') {
+            const auth = authenticateRequest(req.headers, authConfig);
+            const authCheck = isAuthorizedForPath('/mcp', auth);
+            if (!authCheck.ok) {
+              res.statusCode = authCheck.statusCode ?? 401;
+              if (res.statusCode === 401) {
+                res.setHeader('WWW-Authenticate', 'Bearer');
+              }
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(
+                JSON.stringify({ error: authCheck.error ?? 'Unauthorized' })
+              );
+              return;
+            }
+            await handleMcpHttpRequest(req, res, bodyData, {
+              getRepo: () => repo,
+              readOnly: mcpReadOnly,
+            });
+            return;
+          }
 
           const result = await dispatch({
-            method: (req.method ?? 'GET').toUpperCase(),
-            pathname: urlObj.pathname,
+            method,
+            pathname,
             query: urlObj.searchParams,
             body: bodyData,
             headers: (req.headers as Record<string, string>) || {},
@@ -756,10 +1067,27 @@ export function createLedgerServer(
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
           }
 
-          if (typeof result.body === 'string') {
-            res.end(result.body);
+          const payloadBuf =
+            typeof result.body === 'string'
+              ? Buffer.from(result.body, 'utf-8')
+              : Buffer.from(JSON.stringify(result.body), 'utf-8');
+
+          const acceptEncoding = String(req.headers['accept-encoding'] ?? '');
+          if (
+            pathname.startsWith('/api') &&
+            acceptEncoding.includes('gzip') &&
+            payloadBuf.length > 1024
+          ) {
+            const compressed = zlib.gzipSync(payloadBuf);
+            res.setHeader('Content-Encoding', 'gzip');
+            const prevVary = res.getHeader('Vary');
+            res.setHeader(
+              'Vary',
+              prevVary ? `${prevVary}, Accept-Encoding` : 'Accept-Encoding'
+            );
+            res.end(compressed);
           } else {
-            res.end(JSON.stringify(result.body));
+            res.end(payloadBuf);
           }
         });
 
@@ -775,6 +1103,10 @@ export function createLedgerServer(
     },
 
     async close(): Promise<void> {
+      if (autoBackupTimer) {
+        clearInterval(autoBackupTimer);
+        autoBackupTimer = null;
+      }
       try {
         repo.close();
       } catch {}

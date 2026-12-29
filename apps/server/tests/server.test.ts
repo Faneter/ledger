@@ -16,6 +16,7 @@ describe('Stage 5: @ledger/server Distributed Sync & Disaster Recovery Server', 
       nodeId: 'server-master-test',
       currentYearMonth: '2026-11',
       currentDate: '2026-11-12',
+      enableTestEndpoints: true,
     });
   });
 

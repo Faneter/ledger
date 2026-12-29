@@ -1,0 +1,12 @@
+services:
+  ledger-server:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:${PORT:-3456}:3456"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

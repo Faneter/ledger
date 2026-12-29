@@ -35,3 +35,7 @@ apps/client/ios/
 packages/core-rs/target/
 apps/mobile/.dart_tool/
 apps/mobile/build/
+
+# Server runtime snapshots & Docker volume data
+apps/server/backups/
+apps/server/data/
