@@ -40,6 +40,24 @@ const { DatabaseSync } = require('node:sqlite') as {
 
 export type { FullSyncBundle };
 
+export type BatchTransactionEntry =
+  | { mode: 'dsl'; rawText: string; txDate?: string }
+  | {
+      mode: 'manual';
+      tx_type: 'EXPENSE' | 'INCOME';
+      tx_date?: string;
+      amount: string;
+      discount?: string;
+      category_id?: string;
+      budget_pool_id?: string;
+      project_tag_id?: string | null;
+      merchant_or_note: string;
+      currency?: string;
+      hold_amount_cny?: string;
+      fx_hold_ratio?: string;
+      fx_cashback_rate?: string;
+    };
+
 export class LedgerRepository {
   public readonly db: DatabaseSyncType;
   public readonly nodeId: string;
@@ -982,6 +1000,50 @@ export class LedgerRepository {
         is_primary_item: it.is_primary_item,
         raw_formula_expr: it.raw_formula_expr,
       })),
+    });
+  }
+
+  /**
+   * 原子批量记账（单个 SQLite 事务内全成功或全回滚，逐笔生成 HLC sync_oplog）
+   */
+  public recordBatchTransactions(
+    entries: BatchTransactionEntry[],
+    maxBatchSize = 100
+  ): TransactionAggregate[] {
+    if (!Array.isArray(entries) || entries.length === 0) {
+      throw new Error('Batch entries must be a non-empty array');
+    }
+    if (entries.length > maxBatchSize) {
+      throw new Error(
+        `Batch size ${entries.length} exceeds maximum limit of ${maxBatchSize}`
+      );
+    }
+
+    return this.runInTransaction(() => {
+      const results: TransactionAggregate[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        try {
+          if (!entry || typeof entry !== 'object') {
+            throw new Error('entry must be an object');
+          }
+          if (entry.mode === 'dsl') {
+            if (!entry.rawText || typeof entry.rawText !== 'string' || !entry.rawText.trim()) {
+              throw new Error('rawText must be a non-empty string');
+            }
+            results.push(this.recordFromDsl(entry.rawText, entry.txDate));
+          } else if (entry.mode === 'manual') {
+            results.push(this.recordManualTransaction(entry));
+          } else {
+            throw new Error(`unsupported mode "${String((entry as any).mode)}"`);
+          }
+        } catch (err) {
+          throw new Error(
+            `Batch item #${i}: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      }
+      return results;
     });
   }
 

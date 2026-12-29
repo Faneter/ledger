@@ -340,6 +340,57 @@ export function createLedgerMcpServer(
       }
     );
 
+    const batchDslSchema = z.object({
+      mode: z.literal('dsl'),
+      rawText: z.string().min(1),
+      txDate: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD format')
+        .optional(),
+    });
+
+    const batchManualSchema = z.object({
+      mode: z.literal('manual'),
+      tx_type: z.enum(['EXPENSE', 'INCOME']),
+      amount: z.string().min(1),
+      merchant_or_note: z.string().min(1),
+      tx_date: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD format')
+        .optional(),
+      discount: z.string().optional(),
+      category_id: z.string().optional(),
+      budget_pool_id: z.string().optional(),
+      project_tag_id: z.string().nullable().optional(),
+      currency: z.string().optional(),
+      hold_amount_cny: z.string().optional(),
+      fx_hold_ratio: z.string().optional(),
+      fx_cashback_rate: z.string().optional(),
+    });
+
+    mcpServer.registerTool(
+      'record_transactions_batch',
+      {
+        title: 'Record Transactions in Batch',
+        description:
+          'Atomically record multiple transactions (up to 100, mixing DSL and manual entries) in a single SQLite transaction. All entries succeed or roll back together, and every entry emits an HLC sync oplog for Flutter sync.',
+        inputSchema: {
+          entries: z
+            .array(z.discriminatedUnion('mode', [batchDslSchema, batchManualSchema]))
+            .min(1)
+            .max(100),
+        },
+      },
+      async ({ entries }) => {
+        try {
+          const transactions = repo.recordBatchTransactions(entries, 100);
+          return jsonResult({ count: transactions.length, transactions });
+        } catch (err) {
+          return errorResult(err);
+        }
+      }
+    );
+
     mcpServer.registerTool(
       'delete_transaction',
       {

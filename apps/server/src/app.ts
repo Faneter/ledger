@@ -11,12 +11,22 @@ import {
   getLocalYearMonthStr,
   parseQuickInputDsl,
 } from '@ledger/core';
-import { LedgerRepository } from '@ledger/db';
+import {
+  LedgerRepository,
+  type BatchTransactionEntry,
+} from '@ledger/db';
 import {
   authenticateRequest,
   isAuthorizedForPath,
   type AuthConfig,
+  type AuthResult,
 } from './auth.js';
+import {
+  RateLimiter,
+  classifyRateLimitTier,
+  resolveClientIp,
+  type RateLimitConfig,
+} from './rate-limit.js';
 import { SnapshotManager } from './snapshots.js';
 import { handleMcpHttpRequest } from './mcp.js';
 
@@ -38,6 +48,7 @@ export interface LedgerServerOptions {
   autoBackupIntervalMinutes?: number;
   maxBodyBytes?: number;
   maxReseedBodyBytes?: number;
+  rateLimit?: RateLimitConfig;
 }
 
 export interface InjectRequest {
@@ -45,6 +56,7 @@ export interface InjectRequest {
   url: string;
   body?: unknown;
   headers?: Record<string, string>;
+  clientIp?: string;
 }
 
 export interface InjectResponse {
@@ -111,6 +123,11 @@ export function createLedgerServer(
     mcpApiKey: options.mcpApiKey,
     requireAuth: options.requireAuth,
   };
+
+  const trustProxy = options.rateLimit?.trustProxy ?? false;
+  const rateLimiter = options.rateLimit?.enabled
+    ? new RateLimiter(options.rateLimit)
+    : null;
 
   const snapshotManager = options.backupDir
     ? new SnapshotManager(options.backupDir, options.maxSnapshots ?? 20)
@@ -189,27 +206,169 @@ export function createLedgerServer(
     }
   }
 
+  function normalizeBatchEntries(rawList: unknown[]): BatchTransactionEntry[] {
+    return rawList.map((item, idx) => {
+      if (typeof item === 'string') {
+        return { mode: 'dsl', rawText: item };
+      }
+      if (!item || typeof item !== 'object') {
+        throw new Error(`Batch item #${idx}: expected string or object`);
+      }
+      const obj = item as Record<string, any>;
+      if (obj.mode === 'dsl' || (!obj.mode && typeof obj.rawText === 'string')) {
+        return {
+          mode: 'dsl',
+          rawText: obj.rawText,
+          txDate: typeof obj.txDate === 'string' ? obj.txDate : undefined,
+        };
+      }
+      if (
+        obj.mode === 'manual' ||
+        (!obj.mode &&
+          typeof obj.amount === 'string' &&
+          typeof obj.merchant_or_note === 'string')
+      ) {
+        return {
+          mode: 'manual',
+          tx_type: obj.tx_type === 'INCOME' ? 'INCOME' : 'EXPENSE',
+          tx_date: obj.tx_date,
+          amount: obj.amount,
+          discount: obj.discount,
+          category_id: obj.category_id,
+          budget_pool_id: obj.budget_pool_id,
+          project_tag_id: obj.project_tag_id,
+          merchant_or_note: obj.merchant_or_note,
+          currency: obj.currency,
+          hold_amount_cny: obj.hold_amount_cny,
+          fx_hold_ratio: obj.fx_hold_ratio,
+          fx_cashback_rate: obj.fx_cashback_rate,
+        };
+      }
+      throw new Error(
+        `Batch item #${idx}: specify mode "dsl" (with rawText) or "manual" (with amount and merchant_or_note)`
+      );
+    });
+  }
+
+  function evaluateRateLimitAndAuth(
+    method: string,
+    pathname: string,
+    headers: Record<string, string | string[] | undefined>,
+    clientIp: string
+  ):
+    | { ok: true; auth: AuthResult; rateHeaders: Record<string, string> }
+    | {
+        ok: false;
+        statusCode: 401 | 403 | 429;
+        headers: Record<string, string>;
+        body: Record<string, unknown>;
+      } {
+    let rateHeaders: Record<string, string> = {};
+    const tier = classifyRateLimitTier(method, pathname);
+
+    if (rateLimiter && tier !== null) {
+      if (pathname !== '/api/health') {
+        const blockDecision = rateLimiter.checkAuthBlock(clientIp);
+        if (!blockDecision.allowed) {
+          return {
+            ok: false,
+            statusCode: 429,
+            headers: rateLimiter.buildHeaders(blockDecision),
+            body: {
+              error:
+                'Too many failed authentication attempts; temporarily blocked',
+              retryAfterSeconds: blockDecision.retryAfterSeconds,
+            },
+          };
+        }
+      }
+
+      const decision = rateLimiter.consume(tier, clientIp);
+      rateHeaders = rateLimiter.buildHeaders(decision);
+      if (!decision.allowed) {
+        return {
+          ok: false,
+          statusCode: 429,
+          headers: rateHeaders,
+          body: {
+            error: 'Too Many Requests',
+            retryAfterSeconds: decision.retryAfterSeconds,
+          },
+        };
+      }
+    }
+
+    const auth = authenticateRequest(headers, authConfig);
+    const authCheck = isAuthorizedForPath(pathname, auth);
+    if (!authCheck.ok) {
+      const statusCode = authCheck.statusCode ?? 401;
+      const errHeaders: Record<string, string> = { ...rateHeaders };
+      if (statusCode === 401) {
+        errHeaders['WWW-Authenticate'] = 'Bearer';
+        rateLimiter?.recordAuthFailure(clientIp);
+      }
+      return {
+        ok: false,
+        statusCode,
+        headers: errHeaders,
+        body: { error: authCheck.error ?? 'Unauthorized' },
+      };
+    }
+
+    if (auth.authEnabled && auth.authenticated && rateLimiter) {
+      rateLimiter.resetAuthFailures(clientIp);
+    }
+
+    return { ok: true, auth, rateHeaders };
+  }
+
   async function dispatch(req: {
     method: string;
     pathname: string;
     query: URLSearchParams;
     body: any;
     headers: Record<string, string>;
+    clientIp: string;
   }): Promise<DispatchResult> {
-    const { method, pathname, query, body, headers } = req;
+    const { method, pathname, query, body, headers, clientIp } = req;
 
-    const auth = authenticateRequest(headers, authConfig);
-    const authCheck = isAuthorizedForPath(pathname, auth);
-    if (!authCheck.ok) {
+    const gate = evaluateRateLimitAndAuth(method, pathname, headers, clientIp);
+    if (!gate.ok) {
       return {
-        statusCode: authCheck.statusCode ?? 401,
-        headers:
-          authCheck.statusCode === 401
-            ? { 'WWW-Authenticate': 'Bearer' }
-            : undefined,
-        body: { error: authCheck.error ?? 'Unauthorized' },
+        statusCode: gate.statusCode,
+        headers: gate.headers,
+        body: gate.body,
       };
     }
+    const { auth, rateHeaders } = gate;
+
+    const innerResult = await dispatchAuthed({
+      method,
+      pathname,
+      query,
+      body,
+      auth,
+    });
+    if (Object.keys(rateHeaders).length > 0) {
+      return {
+        ...innerResult,
+        headers: {
+          ...rateHeaders,
+          ...(innerResult.headers ?? {}),
+        },
+      };
+    }
+    return innerResult;
+  }
+
+  async function dispatchAuthed(req: {
+    method: string;
+    pathname: string;
+    query: URLSearchParams;
+    body: any;
+    auth: AuthResult;
+  }): Promise<DispatchResult> {
+    const { method, pathname, query, body, auth } = req;
 
     // 1. GET /api/health
     if (method === 'GET' && pathname === '/api/health') {
@@ -306,6 +465,34 @@ export function createLedgerServer(
       try {
         const transaction = repo.recordFromDsl(rawText, txDate);
         return { statusCode: 200, body: { transaction } };
+      } catch (err) {
+        return {
+          statusCode: 400,
+          body: { error: err instanceof Error ? err.message : String(err) },
+        };
+      }
+    }
+
+    // 4b. POST /api/transactions/batch (atomic multi-tx recording, max 100)
+    if (method === 'POST' && pathname === '/api/transactions/batch') {
+      const rawList = Array.isArray((body as any)?.entries)
+        ? (body as any).entries
+        : Array.isArray((body as any)?.items)
+          ? (body as any).items
+          : null;
+      if (!rawList) {
+        return {
+          statusCode: 400,
+          body: { error: 'entries array is required' },
+        };
+      }
+      try {
+        const entries = normalizeBatchEntries(rawList);
+        const transactions = repo.recordBatchTransactions(entries, 100);
+        return {
+          statusCode: 200,
+          body: { count: transactions.length, transactions },
+        };
       } catch (err) {
         return {
           statusCode: 400,
@@ -887,12 +1074,16 @@ export function createLedgerServer(
         } catch {}
       }
 
+      const reqHeaders = req.headers ?? {};
+      const clientIp =
+        req.clientIp ?? resolveClientIp('127.0.0.1', reqHeaders, trustProxy);
       const result = await dispatch({
         method: req.method.toUpperCase(),
         pathname: urlObj.pathname,
         query: urlObj.searchParams,
         body: bodyData,
-        headers: req.headers ?? {},
+        headers: reqHeaders,
+        clientIp,
       });
 
       if (result.isStatic && result.filePath) {
@@ -1012,20 +1203,31 @@ export function createLedgerServer(
             }
           }
 
+          const clientIp = resolveClientIp(
+            req.socket?.remoteAddress,
+            req.headers,
+            trustProxy
+          );
+
           // Remote MCP endpoint (Streamable HTTP, stateless)
           if (pathname === '/mcp') {
-            const auth = authenticateRequest(req.headers, authConfig);
-            const authCheck = isAuthorizedForPath('/mcp', auth);
-            if (!authCheck.ok) {
-              res.statusCode = authCheck.statusCode ?? 401;
-              if (res.statusCode === 401) {
-                res.setHeader('WWW-Authenticate', 'Bearer');
+            const gate = evaluateRateLimitAndAuth(
+              method,
+              '/mcp',
+              req.headers,
+              clientIp
+            );
+            if (!gate.ok) {
+              res.statusCode = gate.statusCode;
+              for (const [k, v] of Object.entries(gate.headers)) {
+                res.setHeader(k, v);
               }
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
-              res.end(
-                JSON.stringify({ error: authCheck.error ?? 'Unauthorized' })
-              );
+              res.end(JSON.stringify(gate.body));
               return;
+            }
+            for (const [k, v] of Object.entries(gate.rateHeaders)) {
+              res.setHeader(k, v);
             }
             await handleMcpHttpRequest(req, res, bodyData, {
               getRepo: () => repo,
@@ -1040,6 +1242,7 @@ export function createLedgerServer(
             query: urlObj.searchParams,
             body: bodyData,
             headers: (req.headers as Record<string, string>) || {},
+            clientIp,
           });
 
           if (result.isStatic && result.filePath) {

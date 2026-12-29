@@ -49,6 +49,36 @@ const MAX_RESEED_BODY_BYTES = process.env.MAX_RESEED_BODY_BYTES
   ? Number(process.env.MAX_RESEED_BODY_BYTES)
   : undefined;
 
+const RATE_LIMIT_ENABLED = process.env.RATE_LIMIT_ENABLED !== 'false';
+const rawTrustProxy = process.env.TRUST_PROXY?.trim().toLowerCase();
+const TRUST_PROXY: boolean | number =
+  rawTrustProxy === 'true'
+    ? true
+    : rawTrustProxy && /^\d+$/.test(rawTrustProxy) && Number(rawTrustProxy) > 0
+      ? Number(rawTrustProxy)
+      : false;
+const RATE_LIMIT_API_WINDOW_MS = process.env.RATE_LIMIT_API_WINDOW_MS
+  ? Number(process.env.RATE_LIMIT_API_WINDOW_MS)
+  : undefined;
+const RATE_LIMIT_API_MAX = process.env.RATE_LIMIT_API_MAX
+  ? Number(process.env.RATE_LIMIT_API_MAX)
+  : undefined;
+const RATE_LIMIT_HEAVY_WINDOW_MS = process.env.RATE_LIMIT_HEAVY_WINDOW_MS
+  ? Number(process.env.RATE_LIMIT_HEAVY_WINDOW_MS)
+  : undefined;
+const RATE_LIMIT_HEAVY_MAX = process.env.RATE_LIMIT_HEAVY_MAX
+  ? Number(process.env.RATE_LIMIT_HEAVY_MAX)
+  : undefined;
+const RATE_LIMIT_AUTH_WINDOW_MS = process.env.RATE_LIMIT_AUTH_WINDOW_MS
+  ? Number(process.env.RATE_LIMIT_AUTH_WINDOW_MS)
+  : undefined;
+const RATE_LIMIT_AUTH_MAX_FAILURES = process.env.RATE_LIMIT_AUTH_MAX_FAILURES
+  ? Number(process.env.RATE_LIMIT_AUTH_MAX_FAILURES)
+  : undefined;
+const RATE_LIMIT_AUTH_BLOCK_MS = process.env.RATE_LIMIT_AUTH_BLOCK_MS
+  ? Number(process.env.RATE_LIMIT_AUTH_BLOCK_MS)
+  : undefined;
+
 // Fail-closed startup guard: refuse to boot unauthenticated unless explicitly opted in.
 if (!API_KEY && !MCP_API_KEY && !ALLOW_UNAUTHENTICATED) {
   console.error(
@@ -82,6 +112,17 @@ const server = createLedgerServer({
   autoBackupIntervalMinutes: AUTO_BACKUP_INTERVAL_MINUTES,
   maxBodyBytes: MAX_BODY_BYTES,
   maxReseedBodyBytes: MAX_RESEED_BODY_BYTES,
+  rateLimit: {
+    enabled: RATE_LIMIT_ENABLED,
+    trustProxy: TRUST_PROXY,
+    apiWindowMs: RATE_LIMIT_API_WINDOW_MS,
+    apiMaxRequests: RATE_LIMIT_API_MAX,
+    heavyWindowMs: RATE_LIMIT_HEAVY_WINDOW_MS,
+    heavyMaxRequests: RATE_LIMIT_HEAVY_MAX,
+    authFailureWindowMs: RATE_LIMIT_AUTH_WINDOW_MS,
+    authMaxFailures: RATE_LIMIT_AUTH_MAX_FAILURES,
+    authBlockDurationMs: RATE_LIMIT_AUTH_BLOCK_MS,
+  },
 });
 
 server
@@ -92,6 +133,9 @@ server
     console.log(`[LedgerServer] Server Epoch ID: ${server.serverEpochId}`);
     console.log(
       `[LedgerServer] Auth: ${ALLOW_UNAUTHENTICATED ? 'DISABLED (dev)' : `enabled (apiKey=${Boolean(API_KEY)}, mcpApiKey=${Boolean(MCP_API_KEY)})`}`
+    );
+    console.log(
+      `[LedgerServer] Rate limit: ${RATE_LIMIT_ENABLED ? `enabled (trustProxy=${TRUST_PROXY}, api=${RATE_LIMIT_API_MAX ?? 90}/${(RATE_LIMIT_API_WINDOW_MS ?? 60000) / 1000}s, heavy=${RATE_LIMIT_HEAVY_MAX ?? 5}/${(RATE_LIMIT_HEAVY_WINDOW_MS ?? 60000) / 1000}s)` : 'DISABLED'}`
     );
     console.log(
       `[LedgerServer] MCP endpoint: POST /mcp (${MCP_READ_ONLY ? 'read-only' : 'read-write'})`

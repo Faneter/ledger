@@ -1068,4 +1068,63 @@ describe('Stage 4: @ledger/db SQLite Layer & LedgerRepository Integration Tests'
       }
     });
   });
+
+  // --------------------------------------------------------------------------
+  // 测试 8：原子批量记账 (recordBatchTransactions)
+  // --------------------------------------------------------------------------
+  describe('8. Atomic Batch Transactions', () => {
+    it('records mixed DSL and manual entries atomically with HLC oplogs', () => {
+      const repo = new LedgerRepository(':memory:', 'batch-ok');
+      const created = repo.recordBatchTransactions([
+        { mode: 'dsl', rawText: '华莱士 30-5 #饮食', txDate: '2026-11-10' },
+        {
+          mode: 'manual',
+          tx_type: 'EXPENSE',
+          tx_date: '2026-11-11',
+          amount: '45.00',
+          merchant_or_note: '日常洗护',
+          category_id: 'CAT_CLEAN',
+          budget_pool_id: 'POOL_DAILY',
+        },
+        {
+          mode: 'manual',
+          tx_type: 'INCOME',
+          tx_date: '2026-11-12',
+          amount: '200.00',
+          merchant_or_note: '兼职补贴',
+        },
+      ]);
+
+      expect(created).toHaveLength(3);
+      expect(repo.getAllTransactions(false)).toHaveLength(3);
+      expect(repo.getOpLogs()).toHaveLength(3);
+      expect(repo.getMonthlyBudgetStatus('2026-11').totalMonthlySpent).toBe('70.00');
+    });
+
+    it('rolls back the entire batch when any entry fails and enforces size limits', () => {
+      const repo = new LedgerRepository(':memory:', 'batch-rollback');
+
+      expect(() => repo.recordBatchTransactions([])).toThrow(/non-empty/);
+      expect(() =>
+        repo.recordBatchTransactions(
+          [
+            { mode: 'dsl', rawText: 'a 10 #饮食' },
+            { mode: 'dsl', rawText: 'b 10 #饮食' },
+            { mode: 'dsl', rawText: 'c 10 #饮食' },
+          ],
+          2
+        )
+      ).toThrow(/maximum limit/);
+
+      expect(() =>
+        repo.recordBatchTransactions([
+          { mode: 'dsl', rawText: '咖啡 20 #饮食', txDate: '2026-11-10' },
+          { mode: 'dsl', rawText: '   ', txDate: '2026-11-10' },
+        ])
+      ).toThrow(/Batch item #1/);
+
+      expect(repo.getAllTransactions(true)).toHaveLength(0);
+      expect(repo.getOpLogs()).toHaveLength(0);
+    });
+  });
 });

@@ -384,7 +384,7 @@ describe('Phase 2: Auth (X-API-Key / Bearer), Hardening, Snapshots & Remote MCP 
       });
       expect(getRes.statusCode).toBe(405);
 
-      // tools/list returns all 10 tools
+      // tools/list returns all 11 tools
       const listRes = await mcpPost(baseUrl, MCP_KEY, {
         jsonrpc: '2.0',
         id: 1,
@@ -393,8 +393,9 @@ describe('Phase 2: Auth (X-API-Key / Bearer), Hardening, Snapshots & Remote MCP 
       });
       expect(listRes.statusCode).toBe(200);
       const toolNames: string[] = listRes.json.result.tools.map((t: any) => t.name);
-      expect(toolNames).toHaveLength(10);
+      expect(toolNames).toHaveLength(11);
       expect(toolNames).toContain('record_transaction_dsl');
+      expect(toolNames).toContain('record_transactions_batch');
       expect(toolNames).toContain('get_budget_status');
       expect(toolNames).toContain('delete_transaction');
 
@@ -507,6 +508,334 @@ describe('Phase 2: Auth (X-API-Key / Bearer), Hardening, Snapshots & Remote MCP 
         'list_transactions',
         'preview_dsl',
       ]);
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // 5. Atomic Batch Transactions (REST + MCP)
+  // --------------------------------------------------------------------------
+  describe('5. Atomic Batch Transactions (REST & MCP)', () => {
+    it('supports REST POST /api/transactions/batch with rollback, max size cap, and role scoping', async () => {
+      const { server } = await startTestServer({
+        apiKey: ADMIN_KEY,
+        mcpApiKey: MCP_KEY,
+        requireAuth: true,
+      });
+
+      // MCP key is forbidden on REST batch endpoint
+      const forbiddenRes = await server.inject({
+        method: 'POST',
+        url: '/api/transactions/batch',
+        headers: { 'X-API-Key': MCP_KEY },
+        body: { entries: ['咖啡 18 #饮食'] },
+      });
+      expect(forbiddenRes.statusCode).toBe(403);
+
+      // Mid-batch invalid entry rolls back all earlier entries
+      const failRes = await server.inject({
+        method: 'POST',
+        url: '/api/transactions/batch',
+        headers: { 'X-API-Key': ADMIN_KEY },
+        body: {
+          entries: [
+            { mode: 'dsl', rawText: '食堂午餐 22 #饮食', txDate: '2026-11-12' },
+            { mode: 'invalid' },
+          ],
+        },
+      });
+      expect(failRes.statusCode).toBe(400);
+      expect(server.repo.getAllTransactions(true)).toHaveLength(0);
+      expect(server.repo.getOpLogs()).toHaveLength(0);
+
+      // > 100 entries rejected
+      const tooManyRes = await server.inject({
+        method: 'POST',
+        url: '/api/transactions/batch',
+        headers: { 'X-API-Key': ADMIN_KEY },
+        body: {
+          entries: Array.from({ length: 101 }, (_, i) => `饮料${i} 3 #饮食`),
+        },
+      });
+      expect(tooManyRes.statusCode).toBe(400);
+
+      // Mixed shorthand DSL + object DSL + manual entry succeeds atomically
+      const okRes = await server.inject({
+        method: 'POST',
+        url: '/api/transactions/batch',
+        headers: { 'X-API-Key': ADMIN_KEY },
+        body: {
+          entries: [
+            '早餐豆浆 6 #饮食',
+            { mode: 'dsl', rawText: '华莱士 30-5 #饮食', txDate: '2026-11-12' },
+            {
+              mode: 'manual',
+              tx_type: 'EXPENSE',
+              tx_date: '2026-11-12',
+              amount: '19.00',
+              merchant_or_note: '纸巾',
+              category_id: 'CAT_CLEAN',
+              budget_pool_id: 'POOL_DAILY',
+            },
+          ],
+        },
+      });
+      expect(okRes.statusCode).toBe(200);
+      expect(okRes.body.count).toBe(3);
+      expect(server.repo.getAllTransactions(false)).toHaveLength(3);
+      expect(server.repo.getOpLogs()).toHaveLength(3);
+      // Shorthand string DSL uses local today date; the two dated entries total 25.00 + 19.00 = 44.00 in 2026-11
+      expect(server.repo.getMonthlyBudgetStatus('2026-11').totalMonthlySpent).toBe('44.00');
+      expect(
+        okRes.body.transactions.some(
+          (t: any) =>
+            t.header.merchant_or_note?.includes('早餐豆浆') &&
+            t.header.total_net === '6.00'
+        )
+      ).toBe(true);
+    });
+
+    it('supports MCP record_transactions_batch with HLC oplog emission and atomic rollback', async () => {
+      const { baseUrl } = await startTestServer({
+        apiKey: ADMIN_KEY,
+        mcpApiKey: MCP_KEY,
+        requireAuth: true,
+      });
+
+      // Invalid mid-batch entry rolls back cleanly
+      const badCall = await mcpPost(baseUrl, MCP_KEY, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'record_transactions_batch',
+          arguments: {
+            entries: [
+              { mode: 'dsl', rawText: '测试咖啡 15 #饮食', txDate: '2026-11-12' },
+              { mode: 'dsl', rawText: '   ', txDate: '2026-11-12' },
+            ],
+          },
+        },
+      });
+      expect(badCall.statusCode).toBe(200);
+      expect(badCall.json.result.isError).toBe(true);
+
+      // Valid batch writes all items in 1 MCP call
+      const goodCall = await mcpPost(baseUrl, MCP_KEY, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'record_transactions_batch',
+          arguments: {
+            entries: [
+              { mode: 'dsl', rawText: '食堂午餐 24 #饮食', txDate: '2026-11-12' },
+              {
+                mode: 'manual',
+                tx_type: 'EXPENSE',
+                tx_date: '2026-11-12',
+                amount: '16.00',
+                merchant_or_note: '洗衣液',
+                category_id: 'CAT_CLEAN',
+                budget_pool_id: 'POOL_DAILY',
+              },
+            ],
+          },
+        },
+      });
+      expect(goodCall.statusCode).toBe(200);
+      expect(goodCall.json.result.isError).toBeFalsy();
+      const payload = JSON.parse(goodCall.json.result.content[0].text);
+      expect(payload.count).toBe(2);
+
+      // Verify both oplogs are exposed to Flutter sync
+      const syncRes = await httpRequest(baseUrl, '/api/sync/exchange', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-Key': ADMIN_KEY,
+        },
+        body: JSON.stringify({ ops: [], includeFullBundle: false }),
+      });
+      const syncBody = JSON.parse(syncRes.body.toString('utf-8'));
+      expect(syncBody.serverOps).toHaveLength(2);
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // 6. Tiered Rate Limiting, Auth Brute-Force Lockout & TRUST_PROXY
+  // --------------------------------------------------------------------------
+  describe('6. Tiered Rate Limiting & Auth Brute-Force Lockout', () => {
+    it('enforces per-IP api/heavy/health buckets with Retry-After and X-RateLimit-* headers', async () => {
+      const { server } = await startTestServer({
+        apiKey: ADMIN_KEY,
+        requireAuth: true,
+        rateLimit: {
+          enabled: true,
+          trustProxy: false,
+          apiWindowMs: 60_000,
+          apiMaxRequests: 2,
+          heavyWindowMs: 60_000,
+          heavyMaxRequests: 1,
+          healthMaxRequests: 10,
+        },
+      });
+
+      const r1 = await server.inject({
+        method: 'GET',
+        url: '/api/state',
+        headers: { 'X-API-Key': ADMIN_KEY },
+        clientIp: '10.0.0.1',
+      });
+      expect(r1.statusCode).toBe(200);
+      expect(r1.headers['X-RateLimit-Limit']).toBe('2');
+      expect(r1.headers['X-RateLimit-Remaining']).toBe('1');
+
+      const r2 = await server.inject({
+        method: 'GET',
+        url: '/api/state',
+        headers: { 'X-API-Key': ADMIN_KEY },
+        clientIp: '10.0.0.1',
+      });
+      expect(r2.statusCode).toBe(200);
+      expect(r2.headers['X-RateLimit-Remaining']).toBe('0');
+
+      const r3 = await server.inject({
+        method: 'GET',
+        url: '/api/state',
+        headers: { 'X-API-Key': ADMIN_KEY },
+        clientIp: '10.0.0.1',
+      });
+      expect(r3.statusCode).toBe(429);
+      expect(Number(r3.headers['Retry-After'])).toBeGreaterThanOrEqual(1);
+
+      // Different IP is unaffected
+      const otherIp = await server.inject({
+        method: 'GET',
+        url: '/api/state',
+        headers: { 'X-API-Key': ADMIN_KEY },
+        clientIp: '10.0.0.2',
+      });
+      expect(otherIp.statusCode).toBe(200);
+
+      // Heavy endpoint has its own lower quota
+      const h1 = await server.inject({
+        method: 'POST',
+        url: '/api/sync/reseed',
+        headers: { 'X-API-Key': ADMIN_KEY },
+        clientIp: '10.0.0.2',
+        body: { bundle: { oplogs: [], transactions: [], monthlyBudgets: [] } },
+      });
+      expect(h1.statusCode).toBe(200);
+
+      const h2 = await server.inject({
+        method: 'POST',
+        url: '/api/sync/reseed',
+        headers: { 'X-API-Key': ADMIN_KEY },
+        clientIp: '10.0.0.2',
+        body: { bundle: { oplogs: [], transactions: [], monthlyBudgets: [] } },
+      });
+      expect(h2.statusCode).toBe(429);
+      expect(h2.headers['X-RateLimit-Limit']).toBe('1');
+
+      // Health bucket stays accessible
+      const health = await server.inject({
+        method: 'GET',
+        url: '/api/health',
+        clientIp: '10.0.0.1',
+      });
+      expect(health.statusCode).toBe(200);
+    });
+
+    it('locks out IPs after repeated 401 failures and respects trustProxy setting', async () => {
+      // trustProxy: false ignores spoofed X-Forwarded-For
+      const noProxy = await startTestServer({
+        apiKey: ADMIN_KEY,
+        requireAuth: true,
+        rateLimit: {
+          enabled: true,
+          trustProxy: false,
+          apiMaxRequests: 100,
+          authMaxFailures: 3,
+          authBlockDurationMs: 60_000,
+        },
+      });
+
+      for (let i = 0; i < 3; i++) {
+        const bad = await httpRequest(noProxy.baseUrl, '/api/state', {
+          headers: {
+            'X-API-Key': 'wrong',
+            'X-Forwarded-For': `203.0.113.${i + 1}`,
+          },
+        });
+        expect(bad.statusCode).toBe(401);
+      }
+
+      // Even with a valid key and another spoofed XFF, real loopback IP is locked out -> 429
+      const blocked = await httpRequest(noProxy.baseUrl, '/api/state', {
+        headers: {
+          'X-API-Key': ADMIN_KEY,
+          'X-Forwarded-For': '198.51.100.99',
+        },
+      });
+      expect(blocked.statusCode).toBe(429);
+      expect(Number(blocked.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+
+      // trustProxy: true reads the proxy-appended rightmost X-Forwarded-For IP
+      const withProxy = await startTestServer({
+        apiKey: ADMIN_KEY,
+        requireAuth: true,
+        rateLimit: {
+          enabled: true,
+          trustProxy: true,
+          apiMaxRequests: 100,
+          authMaxFailures: 2,
+          authBlockDurationMs: 60_000,
+        },
+      });
+
+      // Two failures from 198.51.100.10 (client spoof prefix ignored)
+      expect(
+        (
+          await httpRequest(withProxy.baseUrl, '/api/state', {
+            headers: {
+              'X-API-Key': 'bad',
+              'X-Forwarded-For': '1.1.1.1, 198.51.100.10',
+            },
+          })
+        ).statusCode
+      ).toBe(401);
+      expect(
+        (
+          await httpRequest(withProxy.baseUrl, '/api/state', {
+            headers: {
+              'X-API-Key': 'bad',
+              'X-Forwarded-For': '2.2.2.2, 198.51.100.10',
+            },
+          })
+        ).statusCode
+      ).toBe(401);
+
+      // 198.51.100.10 is blocked, while 198.51.100.20 succeeds
+      expect(
+        (
+          await httpRequest(withProxy.baseUrl, '/api/state', {
+            headers: {
+              'X-API-Key': ADMIN_KEY,
+              'X-Forwarded-For': '198.51.100.10',
+            },
+          })
+        ).statusCode
+      ).toBe(429);
+      expect(
+        (
+          await httpRequest(withProxy.baseUrl, '/api/state', {
+            headers: {
+              'X-API-Key': ADMIN_KEY,
+              'X-Forwarded-For': '198.51.100.20',
+            },
+          })
+        ).statusCode
+      ).toBe(200);
     });
   });
 });
