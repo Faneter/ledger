@@ -97,7 +97,7 @@ void main() {
     await setPhoneViewport(tester);
 
     final offlineEngine = FlutterLedgerEngine(
-      httpPost: (_, __) async =>
+      httpPost: (_, __, {headers}) async =>
           throw const SocketException('Connection refused'),
     );
     await tester.pumpWidget(GeekLedgerApp(engine: offlineEngine));

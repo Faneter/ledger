@@ -5,12 +5,13 @@ import 'package:morph_ui/morph_ui.dart'
 import '../ledger_engine.dart';
 
 /// Cloud HLC sync configuration, status summary, server reset recovery, and conflict UI.
-class CloudSyncSection extends StatelessWidget {
+class CloudSyncSection extends StatefulWidget {
   const CloudSyncSection({
     super.key,
     required this.sectionKey,
     required this.engine,
     required this.serverUrlCtrl,
+    required this.apiKeyCtrl,
     required this.busy,
     required this.syncFeedback,
     required this.syncFeedbackIsError,
@@ -24,6 +25,7 @@ class CloudSyncSection extends StatelessWidget {
   final GlobalKey sectionKey;
   final FlutterLedgerEngine engine;
   final TextEditingController serverUrlCtrl;
+  final TextEditingController apiKeyCtrl;
   final bool busy;
   final String? syncFeedback;
   final bool syncFeedbackIsError;
@@ -34,13 +36,24 @@ class CloudSyncSection extends StatelessWidget {
   final ValueChanged<bool> onOfflineModeChanged;
 
   @override
+  State<CloudSyncSection> createState() => _CloudSyncSectionState();
+}
+
+class _CloudSyncSectionState extends State<CloudSyncSection> {
+  bool _obscureApiKey = true;
+
+  @override
   Widget build(BuildContext context) {
+    final engine = widget.engine;
+    final busy = widget.busy;
+    final syncFeedback = widget.syncFeedback;
+    final syncFeedbackIsError = widget.syncFeedbackIsError;
     final cs = Theme.of(context).colorScheme;
     final pendingConflicts = engine.pendingConflicts;
 
     return MorphGroupedSection(
       header: Container(
-        key: sectionKey,
+        key: widget.sectionKey,
         child: const MorphSectionHeader(
           title: '云同步与服务器',
           icon: Icons.cloud_sync_outlined,
@@ -53,15 +66,46 @@ class CloudSyncSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
                 TextField(
-                  controller: serverUrlCtrl,
+                  controller: widget.serverUrlCtrl,
                   decoration: const InputDecoration(
                     labelText: '同步服务端地址 (URL)',
-                    hintText: 'http://127.0.0.1:3001 或局域网 http://192.168.x.x:3001',
+                    hintText: 'http://127.0.0.1:3456 或局域网 http://192.168.x.x:3456',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
                   onChanged: (v) {
                     engine.serverUrl = v.trim();
+                    engine.scheduleSave();
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: widget.apiKeyCtrl,
+                  obscureText: _obscureApiKey,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: '服务端 API Key (X-API-Key)',
+                    hintText: '填写服务端主 API_KEY（勿填 MCP_API_KEY）',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                    suffixIcon: IconButton(
+                      tooltip: _obscureApiKey ? '显示 API Key' : '隐藏 API Key',
+                      icon: Icon(
+                        _obscureApiKey
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        size: 20,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _obscureApiKey = !_obscureApiKey;
+                        });
+                      },
+                    ),
+                  ),
+                  onChanged: (v) {
+                    engine.serverApiKey = v.trim();
                     engine.scheduleSave();
                   },
                 ),
@@ -139,11 +183,11 @@ class CloudSyncSection extends StatelessWidget {
                           runSpacing: 6,
                           children: <Widget>[
                             OutlinedButton(
-                              onPressed: busy ? null : onPullFromReset,
+                              onPressed: busy ? null : widget.onPullFromReset,
                               child: const Text('以云端为准刷新'),
                             ),
                             FilledButton(
-                              onPressed: busy ? null : onPushLocalOverride,
+                              onPressed: busy ? null : widget.onPushLocalOverride,
                               child: const Text('用本机数据覆盖云端'),
                             ),
                           ],
@@ -159,7 +203,7 @@ class CloudSyncSection extends StatelessWidget {
           title: '仅存本地（暂停云同步）',
           subtitle: '开启后所有操作仅记录在本地，不向服务端发请求',
           value: engine.isOfflineMode,
-          onChanged: onOfflineModeChanged,
+          onChanged: widget.onOfflineModeChanged,
         ),
         Padding(
           padding: const EdgeInsets.all(14),
@@ -167,7 +211,8 @@ class CloudSyncSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               FilledButton.icon(
-                  onPressed: (busy || engine.isOfflineMode) ? null : onRunSync,
+                  onPressed:
+                      (busy || engine.isOfflineMode) ? null : widget.onRunSync,
                   icon: busy
                       ? const SizedBox(
                           width: 16,
@@ -206,7 +251,7 @@ class CloudSyncSection extends StatelessWidget {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      syncFeedback!,
+                      syncFeedback,
                       style: TextStyle(
                         fontSize: 12,
                         color: syncFeedbackIsError
@@ -270,7 +315,7 @@ class CloudSyncSection extends StatelessWidget {
                               OutlinedButton(
                                 onPressed: busy
                                     ? null
-                                    : () => onResolveConflict(
+                                    : () => widget.onResolveConflict(
                                           cf['id'] as String,
                                           'KEEP_WINNER',
                                         ),
@@ -279,7 +324,7 @@ class CloudSyncSection extends StatelessWidget {
                               FilledButton(
                                 onPressed: busy
                                     ? null
-                                    : () => onResolveConflict(
+                                    : () => widget.onResolveConflict(
                                           cf['id'] as String,
                                           'USE_LOSER',
                                         ),

@@ -20,10 +20,12 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
     var maxTxSeq = 0;
     var maxItemId = 0;
     final txMobilePattern = RegExp(r'^tx_mobile_(\d+)$');
+    final txScopedPattern = RegExp(r'^tx_[0-9a-z]+_(\d+)_[0-9a-f]+$');
     for (final tx in transactions) {
       final h = tx['header'] as Map<String, dynamic>?;
       final txId = h?['id']?.toString() ?? '';
-      final m = txMobilePattern.firstMatch(txId);
+      final m =
+          txMobilePattern.firstMatch(txId) ?? txScopedPattern.firstMatch(txId);
       if (m != null) {
         final seq = int.tryParse(m.group(1)!) ?? 0;
         if (seq > maxTxSeq) maxTxSeq = seq;
@@ -65,6 +67,7 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
       'settings': Map<String, String>.from(settings),
       'oplogs': List<Map<String, dynamic>>.of(syncOplog),
       'serverUrl': serverUrl,
+      'serverApiKey': serverApiKey,
       'serverEpochId': serverEpochId,
       'serverResetDetected': serverResetDetected,
       'isOfflineMode': isOfflineMode,
@@ -193,6 +196,17 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
       if (map['serverUrl'] is String &&
           (map['serverUrl'] as String).trim().isNotEmpty) {
         serverUrl = (map['serverUrl'] as String).trim();
+      }
+      if (map['serverApiKey'] is String) {
+        serverApiKey = (map['serverApiKey'] as String).trim();
+      }
+      if (!_hasExplicitNodeId) {
+        final savedNodeId = _asNullableStr(map['nodeId'])?.trim();
+        if (savedNodeId != null &&
+            savedNodeId.isNotEmpty &&
+            savedNodeId != _LedgerEngineBase._legacyDefaultNodeId) {
+          hlc.updateNodeId(savedNodeId);
+        }
       }
       serverEpochId = _asNullableStr(map['serverEpochId']);
       serverResetDetected = _asBool(map['serverResetDetected']);

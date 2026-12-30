@@ -50,6 +50,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   final GlobalKey _syncSectionKey = GlobalKey();
   late final TextEditingController _serverUrlCtrl;
+  late final TextEditingController _apiKeyCtrl;
   late final TextEditingController _holdPctCtrl;
   late final TextEditingController _cashbackPctCtrl;
 
@@ -61,6 +62,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _serverUrlCtrl = TextEditingController(text: widget.engine.serverUrl);
+    _apiKeyCtrl = TextEditingController(text: widget.engine.serverApiKey);
     _holdPctCtrl = TextEditingController(
       text: decimalRateToPercentText(
         widget.engine.settings['fx_default_hold_ratio'] ?? '1.020',
@@ -95,6 +97,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     _serverUrlCtrl.dispose();
+    _apiKeyCtrl.dispose();
     _holdPctCtrl.dispose();
     _cashbackPctCtrl.dispose();
     super.dispose();
@@ -108,6 +111,7 @@ class _SettingsPageState extends State<SettingsPage> {
     });
     final res = await widget.engine.syncWithServer(
       baseUrl: _serverUrlCtrl.text.trim(),
+      apiKey: _apiKeyCtrl.text.trim(),
     );
     widget.onEngineChanged();
     if (!mounted) return;
@@ -133,6 +137,7 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       await widget.engine.pullFromServerReset(
         baseUrl: _serverUrlCtrl.text.trim(),
+        apiKey: _apiKeyCtrl.text.trim(),
       );
       widget.onEngineChanged();
       if (!mounted) return;
@@ -145,7 +150,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _syncFeedback = '拉取云端数据失败: $e';
+        _syncFeedback = '拉取云端数据失败: ${widget.engine.formatSyncError(e)}';
         _syncFeedbackIsError = true;
       });
     }
@@ -160,6 +165,7 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final res = await widget.engine.pushLocalBundleToServer(
         baseUrl: _serverUrlCtrl.text.trim(),
+        apiKey: _apiKeyCtrl.text.trim(),
       );
       widget.onEngineChanged();
       if (!mounted) return;
@@ -174,7 +180,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _syncFeedback = '覆盖上传失败: $e';
+        _syncFeedback = '覆盖上传失败: ${widget.engine.formatSyncError(e)}';
         _syncFeedbackIsError = true;
       });
     }
@@ -191,6 +197,7 @@ class _SettingsPageState extends State<SettingsPage> {
         conflictId,
         resolution,
         baseUrl: _serverUrlCtrl.text.trim(),
+        apiKey: _apiKeyCtrl.text.trim(),
       );
       widget.onEngineChanged();
       if (!mounted) return;
@@ -205,7 +212,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _syncFeedback = '提交差异确认失败: $e';
+        _syncFeedback = '提交差异确认失败: ${widget.engine.formatSyncError(e)}';
         _syncFeedbackIsError = true;
       });
     }
@@ -360,6 +367,7 @@ class _SettingsPageState extends State<SettingsPage> {
             sectionKey: _syncSectionKey,
             engine: engine,
             serverUrlCtrl: _serverUrlCtrl,
+            apiKeyCtrl: _apiKeyCtrl,
             busy: _busy,
             syncFeedback: _syncFeedback,
             syncFeedbackIsError: _syncFeedbackIsError,

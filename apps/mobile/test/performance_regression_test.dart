@@ -186,8 +186,9 @@ void main() {
 
       Future<Map<String, dynamic>> mockHttpPost(
         Uri uri,
-        Map<String, dynamic> body,
-      ) async {
+        Map<String, dynamic> body, {
+        Map<String, String>? headers,
+      }) async {
         if (uri.path == '/api/sync/exchange') {
           return <String, dynamic>{
             'serverEpochId': 'epoch_compact_1',

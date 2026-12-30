@@ -234,21 +234,31 @@ class RustCoreBridge {
 /// Monotonic Hybrid Logical Clock backed by the shared Rust Core Engine.
 class HybridLogicalClock {
   HybridLogicalClock({
-    required this.nodeId,
+    required String nodeId,
     RustCoreBridge? bridge,
     int initialLastPhysicalTimeMs = 0,
     int initialCounter = 0,
-  })  : _bridge = bridge ?? RustCoreBridge.instance(),
+  })  : _nodeId = nodeId,
+        _bridge = bridge ?? RustCoreBridge.instance(),
         _lastPhysicalTimeMs = initialLastPhysicalTimeMs,
         _counter = initialCounter;
 
-  final String nodeId;
+  String _nodeId;
   final RustCoreBridge _bridge;
   int _lastPhysicalTimeMs;
   int _counter;
 
+  String get nodeId => _nodeId;
   int get lastPhysicalTimeMs => _lastPhysicalTimeMs;
   int get counter => _counter;
+
+  /// Updates the local HLC node identifier (e.g., when restoring a persisted install ID).
+  void updateNodeId(String nextNodeId) {
+    final trimmed = nextNodeId.trim();
+    if (trimmed.isNotEmpty) {
+      _nodeId = trimmed;
+    }
+  }
 
   /// Restores persisted HLC watermark monotonicity across cold starts after oplog compaction.
   void restoreWatermark({
@@ -267,7 +277,7 @@ class HybridLogicalClock {
   String now([int? physicalTimeMs]) {
     final pt = physicalTimeMs ?? DateTime.now().millisecondsSinceEpoch;
     final res = _bridge.hlcNow(
-      nodeId: nodeId,
+      nodeId: _nodeId,
       lastPhysicalTimeMs: _lastPhysicalTimeMs,
       counter: _counter,
       physicalTimeMs: pt,
@@ -280,7 +290,7 @@ class HybridLogicalClock {
   String receive(String remoteHlc, [int? physicalTimeMs]) {
     final pt = physicalTimeMs ?? DateTime.now().millisecondsSinceEpoch;
     final res = _bridge.hlcReceive(
-      nodeId: nodeId,
+      nodeId: _nodeId,
       lastPhysicalTimeMs: _lastPhysicalTimeMs,
       counter: _counter,
       remoteHlc: remoteHlc,

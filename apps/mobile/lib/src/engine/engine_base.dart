@@ -1,25 +1,34 @@
 part of '../ledger_engine.dart';
 
 abstract class _LedgerEngineBase {
+  static const String _legacyDefaultNodeId = 'mobile-flutter';
+  static const String defaultServerUrl = 'http://127.0.0.1:3456';
+
   _LedgerEngineBase({
     RustCoreBridge? bridge,
-    String nodeId = 'mobile-flutter',
-    String serverUrl = 'http://127.0.0.1:3001',
+    String? nodeId,
+    String serverUrl = defaultServerUrl,
+    String serverApiKey = '',
     JsonHttpPost? httpPost,
     String? storageFilePath,
   })  : _bridge = bridge ?? RustCoreBridge.instance(),
         _httpPost = httpPost ?? _defaultJsonHttpPost,
         _storageFilePath = storageFilePath,
+        _hasExplicitNodeId = nodeId != null && nodeId.trim().isNotEmpty,
         hlc = HybridLogicalClock(
-          nodeId: nodeId,
+          nodeId: (nodeId != null && nodeId.trim().isNotEmpty)
+              ? nodeId.trim()
+              : 'mobile-${_randomHex(4)}',
           bridge: bridge ?? RustCoreBridge.instance(),
         ) {
     this.serverUrl = serverUrl;
+    this.serverApiKey = serverApiKey.trim();
   }
 
   final RustCoreBridge _bridge;
   final JsonHttpPost _httpPost;
   final String? _storageFilePath;
+  final bool _hasExplicitNodeId;
   final HybridLogicalClock hlc;
   bool _suppressPersist = false;
   final Set<void Function()> _listeners = <void Function()>{};
@@ -58,7 +67,8 @@ abstract class _LedgerEngineBase {
   Map<String, String> settings = <String, String>{};
   List<Map<String, dynamic>> syncOplog = <Map<String, dynamic>>[];
 
-  String serverUrl = 'http://127.0.0.1:3001';
+  String serverUrl = defaultServerUrl;
+  String serverApiKey = '';
   String? serverEpochId;
   bool serverResetDetected = false;
   bool isOfflineMode = false;
@@ -232,7 +242,8 @@ abstract class _LedgerEngineBase {
 
   String _nextTxId() {
     _txSeq += 1;
-    return 'tx_mobile_$_txSeq';
+    final ts = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
+    return 'tx_${ts}_${_txSeq}_${_randomHex(4)}';
   }
 
   String _nowIso() => DateTime.now().toUtc().toIso8601String();

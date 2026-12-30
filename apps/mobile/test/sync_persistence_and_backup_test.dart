@@ -18,7 +18,11 @@ void main() {
 
     final engine = FlutterLedgerEngine(
       serverUrl: 'http://127.0.0.1:3001',
-      httpPost: (Uri uri, Map<String, dynamic> body) async {
+      httpPost: (
+        Uri uri,
+        Map<String, dynamic> body, {
+        Map<String, String>? headers,
+      }) async {
         recordedPaths.add(uri.path);
         if (uri.path == '/api/sync/exchange') {
           final ops = (body['ops'] as List<dynamic>? ?? <dynamic>[]);
@@ -110,13 +114,15 @@ void main() {
       baseAllocation: '500.00',
     );
     engine1.upsertProjectTag(name: '秋招差旅', targetBudget: '1200.00');
-    engine1.recordManualTransaction(
+    final tx1 = engine1.recordManualTransaction(
       amount: '24.50',
       budgetPoolId: 'POOL_CUSTOM',
       merchantOrNote: '黄焖鸡米饭',
       txDate: '2026-11-16',
     );
-    engine1.serverUrl = 'http://192.168.1.50:3001';
+    final tx1Id = (tx1['header'] as Map<String, dynamic>)['id'] as String;
+    engine1.serverUrl = 'http://192.168.1.50:3456';
+    engine1.serverApiKey = 'local-secret-api-key';
     engine1.isOfflineMode = true;
     engine1.saveToDisk();
 
@@ -134,17 +140,23 @@ void main() {
           as Map<String, dynamic>)['merchant_or_note'],
       '黄焖鸡米饭',
     );
-    expect(engine2.serverUrl, 'http://192.168.1.50:3001');
+    expect(engine2.serverUrl, 'http://192.168.1.50:3456');
+    expect(engine2.serverApiKey, 'local-secret-api-key');
+    expect(engine2.hlc.nodeId, engine1.hlc.nodeId);
+    expect(engine2.hlc.nodeId, startsWith('mobile-'));
+    expect(engine2.hlc.nodeId, isNot('mobile-flutter'));
     expect(engine2.isOfflineMode, isTrue);
 
-    // Adding a second tx after reload must get tx_mobile_2 (not collide with tx_mobile_1)
+    // Adding a second tx after reload must generate a distinct tx_* ID without colliding
     final tx2 = engine2.recordManualTransaction(
       amount: '10.00',
       budgetPoolId: 'POOL_CUSTOM',
       merchantOrNote: '冰美式',
       txDate: '2026-11-16',
     );
-    expect((tx2['header'] as Map<String, dynamic>)['id'], 'tx_mobile_2');
+    final tx2Id = (tx2['header'] as Map<String, dynamic>)['id'] as String;
+    expect(tx2Id, startsWith('tx_'));
+    expect(tx2Id, isNot(tx1Id));
 
     // Wait for debounced Isolate.run persistence to complete automatically, then verify Session 3 reload
     await engine2.flushPendingSaves();

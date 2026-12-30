@@ -2,9 +2,28 @@ part of '../ledger_engine.dart';
 
 Future<Map<String, dynamic>> _defaultJsonHttpPost(
   Uri uri,
-  Map<String, dynamic> body,
-) =>
-    platform_io.defaultJsonHttpPost(uri, body);
+  Map<String, dynamic> body, {
+  Map<String, String>? headers,
+}) =>
+    platform_io.defaultJsonHttpPost(uri, body, headers: headers);
+
+math.Random _createSecureRandom() {
+  try {
+    return math.Random.secure();
+  } catch (_) {
+    return math.Random();
+  }
+}
+
+final math.Random _secureRandom = _createSecureRandom();
+
+String _randomHex(int bytes) {
+  final sb = StringBuffer();
+  for (var i = 0; i < bytes; i++) {
+    sb.write(_secureRandom.nextInt(256).toRadixString(16).padLeft(2, '0'));
+  }
+  return sb.toString();
+}
 
 /// Recursively deep-copies JSON-compatible maps and lists without serialization overhead.
 dynamic _deepClone(dynamic value) {

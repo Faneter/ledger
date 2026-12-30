@@ -17,8 +17,9 @@ Future<void> writeAtomicJsonInBackground(
 
 Future<Map<String, dynamic>> defaultJsonHttpPost(
   Uri uri,
-  Map<String, dynamic> body,
-) =>
+  Map<String, dynamic> body, {
+  Map<String, String>? headers,
+}) =>
     Future<Map<String, dynamic>>.error(
       UnsupportedError('Web preview does not support HTTP sync'),
     );

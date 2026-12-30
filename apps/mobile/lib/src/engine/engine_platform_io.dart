@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'sync_http_exception.dart';
+
 bool fileExistsSync(String path) => File(path).existsSync();
 
 String? readFileAsStringSync(String path) {
@@ -51,28 +53,49 @@ Future<void> writeAtomicJsonInBackground(
 
 Future<Map<String, dynamic>> defaultJsonHttpPost(
   Uri uri,
-  Map<String, dynamic> body,
-) async {
+  Map<String, dynamic> body, {
+  Map<String, String>? headers,
+}) async {
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 5);
   try {
     final req = await client.postUrl(uri);
     req.headers.contentType = ContentType.json;
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    headers?.forEach((k, v) => req.headers.set(k, v));
     req.write(jsonEncode(body));
-    final resp = await req.close().timeout(const Duration(seconds: 8));
+    final resp = await req.close().timeout(const Duration(seconds: 15));
     final respBody = await resp.transform(utf8.decoder).join();
     if (resp.statusCode >= 400) {
-      var msg = 'HTTP ${resp.statusCode}';
+      Map<String, dynamic>? parsedMap;
+      String? errorCode;
+      String? serverMessage;
+      int? retryAfterSeconds;
       if (respBody.isNotEmpty) {
         try {
           final parsed = jsonDecode(respBody);
-          if (parsed is Map && parsed['error'] != null) {
-            msg = '${parsed['error']} (HTTP ${resp.statusCode})';
+          if (parsed is Map) {
+            parsedMap = Map<String, dynamic>.from(parsed);
+            errorCode = parsedMap['error']?.toString();
+            serverMessage = parsedMap['message']?.toString();
+            final rawRetry = parsedMap['retryAfterSeconds'];
+            if (rawRetry is num) {
+              retryAfterSeconds = rawRetry.toInt();
+            }
           }
         } catch (_) {}
       }
-      throw HttpException(msg, uri: uri);
+      retryAfterSeconds ??= int.tryParse(
+        resp.headers.value(HttpHeaders.retryAfterHeader) ?? '',
+      );
+      throw SyncHttpException(
+        statusCode: resp.statusCode,
+        message: serverMessage ?? errorCode ?? 'HTTP ${resp.statusCode}',
+        errorCode: errorCode,
+        responseBody: parsedMap,
+        retryAfterSeconds: retryAfterSeconds,
+        uri: uri,
+      );
     }
     if (respBody.trim().isEmpty) {
       return <String, dynamic>{};

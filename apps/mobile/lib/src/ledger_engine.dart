@@ -5,7 +5,10 @@ import 'dart:math' as math;
 import 'engine/engine_platform_io.dart'
     if (dart.library.js_interop) 'engine/engine_platform_web.dart'
     as platform_io;
+import 'engine/sync_http_exception.dart';
 import 'rust_bridge.dart';
+
+export 'engine/sync_http_exception.dart';
 
 part 'engine/engine_helpers.dart';
 part 'engine/engine_seed.dart';
@@ -20,8 +23,9 @@ part 'engine/engine_backup.dart';
 
 typedef JsonHttpPost = Future<Map<String, dynamic>> Function(
   Uri uri,
-  Map<String, dynamic> body,
-);
+  Map<String, dynamic> body, {
+  Map<String, String>? headers,
+});
 
 /// Default FX rates matching `packages/core/src/types.ts` & `DEFAULT_FX_RATES`.
 const Map<String, String> defaultFxRates = <String, String>{
@@ -58,6 +62,7 @@ class FlutterLedgerEngine extends _LedgerEngineBase
     super.bridge,
     super.nodeId,
     super.serverUrl,
+    super.serverApiKey,
     super.httpPost,
     super.storageFilePath,
     bool seedDemoData = false,

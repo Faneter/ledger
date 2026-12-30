@@ -184,7 +184,52 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
     return raw;
   }
 
-  Future<Map<String, dynamic>> syncWithServer({String? baseUrl}) async {
+  Map<String, String> _buildSyncHeaders() {
+    final key = serverApiKey.trim();
+    return <String, String>{
+      'X-Node-Id': hlc.nodeId,
+      if (key.isNotEmpty) 'X-API-Key': key,
+    };
+  }
+
+  /// Formats transport/auth/rate-limit sync errors into user-facing Chinese text.
+  String formatSyncError(Object error) {
+    if (error is SyncHttpException) {
+      final code = error.errorCode?.toLowerCase() ?? '';
+      final msg = error.message.toLowerCase();
+      switch (error.statusCode) {
+        case 401:
+          return '鉴权失败 (401)：请在设置中检查或填写正确的 API Key';
+        case 403:
+          if (code.contains('mcp') || msg.contains('mcp')) {
+            return '权限不足 (403)：当前填写的是 MCP 专用 Key，请改用主 API_KEY';
+          }
+          return '权限不足 (403)：服务端拒绝访问，请确认填写的是主 API_KEY';
+        case 429:
+          final retryHint = error.retryAfterSeconds != null
+              ? '，请约 ${error.retryAfterSeconds} 秒后重试'
+              : '，请稍后重试';
+          if (code.contains('authentication') ||
+              msg.contains('authentication')) {
+            return '鉴权失败次数过多，已被服务端临时限流 (429)$retryHint';
+          }
+          return '请求过于频繁，触发服务端限流 (429)$retryHint';
+        case 409:
+          return '检测到服务端数据纪元已变更 (409)，已保护性挂起同步';
+        default:
+          return '服务端返回错误 (HTTP ${error.statusCode}): ${error.message}';
+      }
+    }
+    if (error is FormatException) {
+      return error.message;
+    }
+    return '连接服务端失败: $error';
+  }
+
+  Future<Map<String, dynamic>> syncWithServer({
+    String? baseUrl,
+    String? apiKey,
+  }) async {
     if (isOfflineMode) {
       return <String, dynamic>{
         'success': false,
@@ -213,12 +258,21 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
       if (baseUrl != null) {
         serverUrl = targetBase;
       }
+      if (apiKey != null) {
+        serverApiKey = apiKey.trim();
+      }
 
       final startIdx = syncedOplogCount.clamp(0, syncOplog.length);
       final opsToPush = syncOplog.sublist(startIdx);
+      final reqBody = <String, dynamic>{
+        'ops': opsToPush,
+        if (serverEpochId != null && serverEpochId!.isNotEmpty)
+          'expectedServerEpochId': serverEpochId,
+      };
       final data = await _httpPost(
         Uri.parse('$targetBase/api/sync/exchange'),
-        <String, dynamic>{'ops': opsToPush},
+        reqBody,
+        headers: _buildSyncHeaders(),
       );
 
       final remoteEpoch = data['serverEpochId'] as String?;
@@ -278,12 +332,36 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
         'totalOplogCount': syncOplog.length,
         'pendingConflicts': pendingConflicts.length,
       };
-    } catch (e) {
-      lastSyncError = e.toString();
+    } on SyncHttpException catch (e) {
+      if (e.statusCode == 409 &&
+          (e.errorCode == 'SERVER_EPOCH_MISMATCH' ||
+              e.responseBody?['serverResetDetected'] == true)) {
+        serverResetDetected = true;
+        lastSyncError = null;
+        return <String, dynamic>{
+          'success': false,
+          'serverResetDetected': true,
+          'statusCode': 409,
+          if (e.responseBody?['serverEpochId'] != null)
+            'remoteServerEpochId': e.responseBody!['serverEpochId'],
+          'message': '检测到服务端数据已被重置 (409)，已保护性挂起自动同步！请打开同步中心确认处理。',
+        };
+      }
+      final msg = formatSyncError(e);
+      lastSyncError = msg;
       return <String, dynamic>{
         'success': false,
-        'error': lastSyncError,
-        'message': '连接服务端失败: $e',
+        'statusCode': e.statusCode,
+        'error': msg,
+        'message': msg,
+      };
+    } catch (e) {
+      final msg = formatSyncError(e);
+      lastSyncError = msg;
+      return <String, dynamic>{
+        'success': false,
+        'error': msg,
+        'message': msg,
       };
     } finally {
       isSyncing = false;
@@ -292,7 +370,10 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
     }
   }
 
-  Future<Map<String, dynamic>> pullFromServerReset({String? baseUrl}) async {
+  Future<Map<String, dynamic>> pullFromServerReset({
+    String? baseUrl,
+    String? apiKey,
+  }) async {
     isSyncing = true;
     lastSyncError = null;
     try {
@@ -300,9 +381,13 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
       if (baseUrl != null) {
         serverUrl = targetBase;
       }
+      if (apiKey != null) {
+        serverApiKey = apiKey.trim();
+      }
       final data = await _httpPost(
         Uri.parse('$targetBase/api/sync/exchange'),
         <String, dynamic>{'ops': <dynamic>[]},
+        headers: _buildSyncHeaders(),
       );
       if (data['serverEpochId'] is String) {
         serverEpochId = data['serverEpochId'] as String;
@@ -336,7 +421,7 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
         'totalOplogCount': syncOplog.length,
       };
     } catch (e) {
-      lastSyncError = e.toString();
+      lastSyncError = formatSyncError(e);
       rethrow;
     } finally {
       isSyncing = false;
@@ -345,7 +430,10 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
     }
   }
 
-  Future<Map<String, dynamic>> pushLocalBundleToServer({String? baseUrl}) async {
+  Future<Map<String, dynamic>> pushLocalBundleToServer({
+    String? baseUrl,
+    String? apiKey,
+  }) async {
     isSyncing = true;
     lastSyncError = null;
     try {
@@ -353,12 +441,16 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
       if (baseUrl != null) {
         serverUrl = targetBase;
       }
+      if (apiKey != null) {
+        serverApiKey = apiKey.trim();
+      }
       final bundle = exportFullSyncBundle();
       final res = await _httpPost(
         Uri.parse('$targetBase/api/sync/reseed'),
         <String, dynamic>{'bundle': bundle},
+        headers: _buildSyncHeaders(),
       );
-      serverEpochId = null;
+      serverEpochId = _asNullableStr(res['serverEpochId']);
       serverResetDetected = false;
       syncedOplogCount = syncOplog.length;
       compactSyncedOplog();
@@ -369,9 +461,11 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
         'restored': res['restored'] == true,
         'oplogCount': (res['oplogCount'] as num?)?.toInt() ?? syncOplog.length,
         'transactionsCount': transactions.length,
+        if (res['backupSnapshotId'] != null)
+          'backupSnapshotId': res['backupSnapshotId'],
       };
     } catch (e) {
-      lastSyncError = e.toString();
+      lastSyncError = formatSyncError(e);
       rethrow;
     } finally {
       isSyncing = false;
@@ -384,22 +478,34 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
     String conflictId,
     String resolution, {
     String? baseUrl,
+    String? apiKey,
   }) async {
     final targetBase = _normalizedServerUrl(baseUrl);
-    final res = await _httpPost(
-      Uri.parse(
-        '$targetBase/api/conflicts/${Uri.encodeComponent(conflictId)}/resolve',
-      ),
-      <String, dynamic>{'resolution': resolution},
-    );
-    if (res['conflicts'] is List) {
-      conflicts = (res['conflicts'] as List<dynamic>)
-          .whereType<Map<dynamic, dynamic>>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
+    if (apiKey != null) {
+      serverApiKey = apiKey.trim();
+    }
+    try {
+      final res = await _httpPost(
+        Uri.parse(
+          '$targetBase/api/conflicts/${Uri.encodeComponent(conflictId)}/resolve',
+        ),
+        <String, dynamic>{'resolution': resolution},
+        headers: _buildSyncHeaders(),
+      );
+      if (res['conflicts'] is List) {
+        conflicts = (res['conflicts'] as List<dynamic>)
+            .whereType<Map<dynamic, dynamic>>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        saveToDisk();
+        notifyListeners();
+      }
+      return await syncWithServer(baseUrl: targetBase, apiKey: serverApiKey);
+    } catch (e) {
+      lastSyncError = formatSyncError(e);
       saveToDisk();
       notifyListeners();
+      rethrow;
     }
-    return syncWithServer(baseUrl: targetBase);
   }
 }
