@@ -10,7 +10,6 @@ use crate::json::JsonVal;
 pub struct SplitItemInput {
     pub name: String,
     pub gross: Dec,
-    pub category_id: String,
     pub budget_pool_id: Option<String>,
     pub project_tag_id: Option<String>,
     pub is_primary: Option<bool>,
@@ -28,12 +27,9 @@ pub struct SplitItemResult {
 impl SplitItemResult {
     pub fn to_json(&self) -> JsonVal {
         let mut m = self.input.extra.clone();
+        m.remove("category_id");
         m.insert(String::from("name"), JsonVal::Str(self.input.name.clone()));
         m.insert(String::from("gross"), JsonVal::Str(self.gross.clone()));
-        m.insert(
-            String::from("category_id"),
-            JsonVal::Str(self.input.category_id.clone()),
-        );
         if let Some(ref bp) = self.input.budget_pool_id {
             m.insert(String::from("budget_pool_id"), JsonVal::Str(bp.clone()));
         }

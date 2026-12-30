@@ -5,7 +5,6 @@ extern crate alloc;
 pub mod allocation;
 pub mod decimal;
 pub mod dsl;
-pub mod fx;
 pub mod hlc;
 pub mod json;
 pub mod money;
@@ -21,10 +20,7 @@ use allocation::{
     compute_order_allocation,
 };
 use decimal::{Dec, equals_cny, format_cny, format_rate, round_cny, round_rate, sum_cny};
-use dsl::{
-    BudgetPoolDef, CategoryDef, ProjectTagDef, evaluate_math_formula, parse_quick_input_dsl,
-};
-use fx::process_mastercard_fx_lifecycle;
+use dsl::{BudgetPoolDef, ProjectTagDef, evaluate_math_formula, parse_quick_input_dsl};
 use hlc::{SyncOpLogEntry, hlc_compare, hlc_now, hlc_parse, hlc_receive, merge_oplog_entries};
 use json::{JsonVal, parse_json};
 use money::generate_voucher_title;
@@ -293,11 +289,6 @@ fn parse_split_items(arr: &[JsonVal]) -> Result<Vec<SplitItemInput>, String> {
             .get("gross")
             .ok_or_else(|| String::from("Missing gross on split item"))
             .and_then(parse_dec_val)?;
-        let category_id = obj
-            .get("category_id")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
         let budget_pool_id = obj
             .get("budget_pool_id")
             .and_then(|x| x.as_str())
@@ -310,7 +301,6 @@ fn parse_split_items(arr: &[JsonVal]) -> Result<Vec<SplitItemInput>, String> {
         out.push(SplitItemInput {
             name,
             gross,
-            category_id,
             budget_pool_id,
             project_tag_id,
             is_primary,
@@ -342,39 +332,6 @@ fn parse_voucher(v: &JsonVal) -> Result<VoucherRedemptionInfo, String> {
         acquire_cost,
         voucher_type,
     })
-}
-
-fn parse_categories(arr: &[JsonVal]) -> Result<Vec<CategoryDef>, String> {
-    let mut out = Vec::with_capacity(arr.len());
-    for v in arr {
-        out.push(CategoryDef {
-            id: v
-                .get("id")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string(),
-            parent_id: v
-                .get_non_null("parent_id")
-                .and_then(|x| x.as_str())
-                .map(ToString::to_string),
-            name: v
-                .get("name")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string(),
-            default_pool_id: v
-                .get("default_pool_id")
-                .and_then(|x| x.as_str())
-                .unwrap_or("POOL_DAILY")
-                .to_string(),
-            keywords: v
-                .get_non_null("keywords")
-                .and_then(|x| x.as_str())
-                .map(ToString::to_string),
-            sort_order: v.get("sort_order").and_then(|x| x.as_i64()).unwrap_or(0),
-        });
-    }
-    Ok(out)
 }
 
 fn parse_project_tags(arr: &[JsonVal]) -> Result<Vec<ProjectTagDef>, String> {
@@ -431,8 +388,12 @@ fn parse_budget_pools(arr: &[JsonVal]) -> Result<Vec<BudgetPoolDef>, String> {
             rollover_strategy: v
                 .get("rollover_strategy")
                 .and_then(|x| x.as_str())
-                .unwrap_or("RESET")
+                .unwrap_or("ACCUMULATE")
                 .to_string(),
+            keywords: v
+                .get_non_null("keywords")
+                .and_then(|x| x.as_str())
+                .map(ToString::to_string),
         });
     }
     Ok(out)
@@ -550,11 +511,6 @@ fn dispatch_op_inner(req_str: &str) -> Result<JsonVal, String> {
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| String::from("Missing 'rawText'"))?;
             let ctx = req.get_non_null("context");
-            let cats = ctx
-                .and_then(|c| c.get_non_null("categories"))
-                .and_then(|v| v.as_arr())
-                .map(parse_categories)
-                .transpose()?;
             let tags = ctx
                 .and_then(|c| c.get_non_null("projectTags").or_else(|| c.get_non_null("project_tags")))
                 .and_then(|v| v.as_arr())
@@ -565,25 +521,8 @@ fn dispatch_op_inner(req_str: &str) -> Result<JsonVal, String> {
                 .and_then(|v| v.as_arr())
                 .map(parse_budget_pools)
                 .transpose()?;
-            let fx_cfg = ctx.and_then(|c| c.get_non_null("fxConfig").or_else(|| c.get_non_null("fx_config")));
-            let hold_ratio_raw = fx_cfg
-                .and_then(|f| f.get_non_null("defaultHoldRatio"))
-                .and_then(|v| v.as_num_or_str())
-                .unwrap_or_else(|| String::from("1.02"));
-            let cashback_rate_raw = fx_cfg
-                .and_then(|f| f.get_non_null("defaultCashbackRate"))
-                .and_then(|v| v.as_num_or_str())
-                .unwrap_or_else(|| String::from("0.01"));
 
-            parse_quick_input_dsl(
-                raw_text,
-                cats.as_deref(),
-                tags.as_deref(),
-                pools.as_deref(),
-                Dec::parse(&hold_ratio_raw)?,
-                Dec::parse(&cashback_rate_raw)?,
-                &cashback_rate_raw,
-            )
+            parse_quick_input_dsl(raw_text, tags.as_deref(), pools.as_deref())
         }
         "allocate_split_discounts" => {
             let items_arr = req
@@ -666,42 +605,6 @@ fn dispatch_op_inner(req_str: &str) -> Result<JsonVal, String> {
                 manual_nets.as_deref(),
             )?
             .to_json())
-        }
-        "process_mastercard_fx_lifecycle" => {
-            let foreign = req
-                .get("foreignAmount")
-                .or_else(|| req.get("foreign_amount"))
-                .ok_or_else(|| String::from("Missing 'foreignAmount'"))
-                .and_then(parse_dec_val)?;
-            let hold = req
-                .get("holdAmountCny")
-                .or_else(|| req.get("hold_amount_cny"))
-                .ok_or_else(|| String::from("Missing 'holdAmountCny'"))
-                .and_then(parse_dec_val)?;
-            let settled = req
-                .get_non_null("settledAmountCny")
-                .or_else(|| req.get_non_null("settled_amount_cny"))
-                .map(parse_dec_val)
-                .transpose()?;
-            let hold_ratio = req
-                .get_non_null("holdRatio")
-                .or_else(|| req.get_non_null("hold_ratio"))
-                .map(parse_dec_val)
-                .transpose()?
-                .unwrap_or_else(|| Dec::parse("1.02").unwrap());
-            let cashback = req
-                .get_non_null("cashbackRate")
-                .or_else(|| req.get_non_null("cashback_rate"))
-                .map(parse_dec_val)
-                .transpose()?
-                .unwrap_or_else(|| Dec::parse("0.01").unwrap());
-            let cap = req
-                .get_non_null("monthlyRemainingCapCny")
-                .or_else(|| req.get_non_null("monthly_remaining_cap_cny"))
-                .map(parse_dec_val)
-                .transpose()?;
-
-            process_mastercard_fx_lifecycle(foreign, hold, settled, hold_ratio, cashback, cap)
         }
         "hlc_parse" => {
             let hlc_str = req
@@ -955,7 +858,6 @@ mod tests {
     fn test_golden_dsl_parser() {
         let g = parse_golden();
         let meta = g.get("meta").unwrap();
-        let cats = parse_categories(meta.get("seed_categories").unwrap().as_arr().unwrap()).unwrap();
         let tags = parse_project_tags(meta.get("seed_project_tags").unwrap().as_arr().unwrap()).unwrap();
         let pools = parse_budget_pools(meta.get("seed_budget_pools").unwrap().as_arr().unwrap()).unwrap();
 
@@ -964,26 +866,9 @@ mod tests {
             let id = case.get("id").unwrap().as_str().unwrap();
             let input = case.get("input").unwrap();
             let raw_text = input.get("rawText").unwrap().as_str().unwrap();
-            let fx_cfg = input.get_non_null("fxConfig");
-            let hr = fx_cfg
-                .and_then(|c| c.get("defaultHoldRatio"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("1.02");
-            let cr = fx_cfg
-                .and_then(|c| c.get("defaultCashbackRate"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("0.01");
 
-            let got = parse_quick_input_dsl(
-                raw_text,
-                Some(&cats),
-                Some(&tags),
-                Some(&pools),
-                Dec::parse(hr).unwrap(),
-                Dec::parse(cr).unwrap(),
-                cr,
-            )
-            .unwrap_or_else(|e| panic!("case {} failed: {}", id, e));
+            let got = parse_quick_input_dsl(raw_text, Some(&tags), Some(&pools))
+                .unwrap_or_else(|e| panic!("case {} failed: {}", id, e));
 
             let exp = case.get("expected").unwrap();
             for (k, exp_v) in exp.as_obj().unwrap() {
@@ -1042,25 +927,6 @@ mod tests {
                 let got = compute_order_allocation(&items, cp, mode, v.as_ref(), None).unwrap().to_json();
                 assert_eq!(&got, exp, "case {}", id);
             }
-        }
-    }
-
-    #[test]
-    fn test_golden_mastercard_fx_lifecycle() {
-        let g = parse_golden();
-        let suite = g.get("suites").unwrap().get("mastercard_fx_lifecycle").unwrap().as_arr().unwrap();
-        for case in suite {
-            let id = case.get("id").unwrap().as_str().unwrap();
-            let input = case.get("input").unwrap();
-            let req = JsonVal::Obj({
-                let mut m = input.as_obj().unwrap().clone();
-                m.insert(String::from("op"), JsonVal::Str(String::from("process_mastercard_fx_lifecycle")));
-                m
-            });
-            let resp_str = dispatch_op(&req.to_json_string());
-            let resp = parse_json(&resp_str).unwrap();
-            assert_eq!(resp.get("ok").unwrap().as_bool(), Some(true), "case {} err: {}", id, resp_str);
-            assert_eq!(resp.get("data").unwrap(), case.get("expected").unwrap(), "case {}", id);
         }
     }
 

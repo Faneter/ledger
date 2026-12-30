@@ -1,24 +1,15 @@
 {
-  "schema_version": "2.0-account-free",
+  "schema_version": "3.0-v2-clean",
   "generated_from": [
     "packages/core/src/money.ts",
     "packages/core/src/allocation.ts",
     "packages/core/src/dsl-parser.ts",
-    "packages/core/src/mastercard-fx.ts",
     "packages/db/src/ledger-repository.ts",
     "apps/client/src/sync/local-replica.ts"
   ],
   "meta": {
     "rounding_mode": "ROUND_HALF_UP",
     "decimal_precision": 28,
-    "default_fx_rates": {
-      "CNY": "1.000000",
-      "USD": "7.200000",
-      "EUR": "7.800000",
-      "JPY": "0.048000",
-      "GBP": "9.100000",
-      "HKD": "0.920000"
-    },
     "seed_budget_pools": [
       {
         "id": "POOL_FIXED",
@@ -27,7 +18,8 @@
         "is_monthly_budget": true,
         "rollover_strategy": "ACCUMULATE",
         "description": null,
-        "sort_order": 10
+        "sort_order": 10,
+        "keywords": "话费,移动,电信,联通,理发,剪头,小月卡,大月卡,空月祝福,珍珠纪行"
       },
       {
         "id": "POOL_DAILY",
@@ -36,7 +28,8 @@
         "is_monthly_budget": true,
         "rollover_strategy": "ACCUMULATE",
         "description": null,
-        "sort_order": 20
+        "sort_order": 20,
+        "keywords": "饭卡,食堂,华莱士,塔斯汀,牛奶,芬达,可乐,面,面包,水果,甘果子,鱼干,洗衣服,洗衣液,纸巾,抽纸,牙线,牙膏,洗发水"
       },
       {
         "id": "POOL_FLEX",
@@ -45,7 +38,8 @@
         "is_monthly_budget": true,
         "rollover_strategy": "ACCUMULATE",
         "description": null,
-        "sort_order": 30
+        "sort_order": 30,
+        "keywords": "短袖,裤子,内裤,袜子,床单,被套,鞋子,衣架,挂钩,泡面碗,指甲剪,卷尺,理线器,书架,电池,打气筒,MSP430,MSPM0,开发板,J-Link,示波器,探头,排针,电容,电阻,焊接,域名,Porkbun,阿里云,MOJITEST,鼠标垫,数据线,磁吸镜片,Pico,打印,复印,教材,题库,文具,公交,地铁,单车,打车,JLPT,N2,报名费,护照,港澳通行证,青旅,考点住宿,iPhone,手机,机械硬盘,希捷,固态硬盘,显示器"
       },
       {
         "id": "POOL_EMERGENCY",
@@ -54,135 +48,8 @@
         "is_monthly_budget": true,
         "rollover_strategy": "ACCUMULATE",
         "description": null,
-        "sort_order": 40
-      }
-    ],
-    "seed_categories": [
-      {
-        "id": "CAT_FOOD",
-        "parent_id": null,
-        "name": "餐饮零食与水饮",
-        "default_pool_id": "POOL_DAILY",
-        "icon_name": null,
-        "keywords": "饭卡,食堂,华莱士,塔斯汀,牛奶,芬达,可乐,面,面包,水果,甘果子,鱼干",
-        "sort_order": 10
-      },
-      {
-        "id": "CAT_CLEAN",
-        "parent_id": null,
-        "name": "日常洗护与消耗",
-        "default_pool_id": "POOL_DAILY",
-        "icon_name": null,
-        "keywords": "洗衣服,洗衣液,纸巾,抽纸,牙线,牙膏,洗发水",
-        "sort_order": 20
-      },
-      {
-        "id": "CAT_TELECOM",
-        "parent_id": null,
-        "name": "通信话费与理发",
-        "default_pool_id": "POOL_FIXED",
-        "icon_name": null,
-        "keywords": "话费,移动,电信,联通,理发,剪头",
-        "sort_order": 30
-      },
-      {
-        "id": "CAT_GAME_FIXED",
-        "parent_id": null,
-        "name": "游戏固定大小月卡",
-        "default_pool_id": "POOL_FIXED",
-        "icon_name": null,
-        "keywords": "小月卡,大月卡,空月祝福,珍珠纪行",
-        "sort_order": 40
-      },
-      {
-        "id": "CAT_CLOTH",
-        "parent_id": null,
-        "name": "服饰鞋帽与床品",
-        "default_pool_id": "POOL_FLEX",
-        "icon_name": null,
-        "keywords": "短袖,裤子,内裤,袜子,床单,被套,鞋子",
-        "sort_order": 50
-      },
-      {
-        "id": "CAT_DAILY_GOODS",
-        "parent_id": null,
-        "name": "宿舍日用百货",
-        "default_pool_id": "POOL_FLEX",
-        "icon_name": null,
-        "keywords": "衣架,挂钩,泡面碗,指甲剪,卷尺,理线器,书架,电池,打气筒",
-        "sort_order": 60
-      },
-      {
-        "id": "CAT_EE_DEV",
-        "parent_id": null,
-        "name": "电子电路与开发",
-        "default_pool_id": "POOL_FLEX",
-        "icon_name": null,
-        "keywords": "MSP430,MSPM0,开发板,J-Link,示波器,探头,排针,电容,电阻,焊接",
-        "sort_order": 70
-      },
-      {
-        "id": "CAT_DIGITAL_SUB",
-        "parent_id": null,
-        "name": "软件订阅与外设",
-        "default_pool_id": "POOL_FLEX",
-        "icon_name": null,
-        "keywords": "域名,Porkbun,阿里云,MOJITEST,鼠标垫,数据线,磁吸镜片,Pico",
-        "sort_order": 80
-      },
-      {
-        "id": "CAT_STUDY_PRINT",
-        "parent_id": null,
-        "name": "打印与学习资料",
-        "default_pool_id": "POOL_FLEX",
-        "icon_name": null,
-        "keywords": "打印,复印,教材,题库,文具",
-        "sort_order": 90
-      },
-      {
-        "id": "CAT_TRAFFIC",
-        "parent_id": null,
-        "name": "日常市内交通",
-        "default_pool_id": "POOL_FLEX",
-        "icon_name": null,
-        "keywords": "公交,地铁,单车,打车",
-        "sort_order": 100
-      },
-      {
-        "id": "CAT_MEDICAL",
-        "parent_id": null,
-        "name": "医疗买药与保健",
-        "default_pool_id": "POOL_EMERGENCY",
-        "icon_name": null,
-        "keywords": "维生素,溃疡,医院,门诊,冷冻,碘伏,棉签,药",
-        "sort_order": 110
-      },
-      {
-        "id": "CAT_REPAIR",
-        "parent_id": null,
-        "name": "突发损坏与维修",
-        "default_pool_id": "POOL_EMERGENCY",
-        "icon_name": null,
-        "keywords": "修车,内外胎,卡槽,维修,发霉替换",
-        "sort_order": 120
-      },
-      {
-        "id": "CAT_EXAM_CERT",
-        "parent_id": null,
-        "name": "考证报名与差旅",
-        "default_pool_id": "POOL_FLEX",
-        "icon_name": null,
-        "keywords": "JLPT,N2,报名费,护照,港澳通行证,青旅,考点住宿",
-        "sort_order": 130
-      },
-      {
-        "id": "CAT_MAJOR_ASSET",
-        "parent_id": null,
-        "name": "数码大件购置",
-        "default_pool_id": "POOL_FLEX",
-        "icon_name": null,
-        "keywords": "iPhone,手机,机械硬盘,希捷,固态硬盘,显示器",
-        "sort_order": 140
+        "sort_order": 40,
+        "keywords": "维生素,溃疡,医院,门诊,冷冻,碘伏,棉签,药,修车,内外胎,卡槽,维修,发霉替换"
       }
     ],
     "seed_project_tags": [
@@ -375,26 +242,16 @@
         "id": "dsl_single_inline_discount",
         "input": {
           "rawText": "咸蛋黄拌面 16.8-0.15 #饮食",
-          "txDate": "2026-11-15",
-          "fxConfig": null
+          "txDate": "2026-11-15"
         },
         "expected": {
           "tx_type": "EXPENSE",
           "total_gross": "16.80",
-          "platform_discount": "0.15",
-          "payment_discount": "0.00",
           "total_net": "16.65",
           "allocation_mode": "SINGLE",
-          "original_currency": "CNY",
-          "original_amount": null,
-          "exchange_rate": "1.000000",
-          "settlement_status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "is_fx_detected": false,
           "items": [
             {
               "item_name": "咸蛋黄拌面",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "16.80",
@@ -405,33 +262,24 @@
             }
           ],
           "raw_input_text": "咸蛋黄拌面 16.8-0.15 #饮食",
-          "merchant_or_note": "咸蛋黄拌面"
+          "merchant_or_note": "咸蛋黄拌面",
+          "discount": "0.15"
         }
       },
       {
         "id": "dsl_multi_item_inline_formulas_no_override",
         "input": {
           "rawText": "咸蛋黄拌面 16.8-0.15 + 饭卡充值 20-1.08*3 #饮食",
-          "txDate": "2026-11-15",
-          "fxConfig": null
+          "txDate": "2026-11-15"
         },
         "expected": {
           "tx_type": "EXPENSE",
           "total_gross": "36.80",
-          "platform_discount": "3.39",
-          "payment_discount": "0.00",
           "total_net": "33.41",
           "allocation_mode": "MANUAL",
-          "original_currency": "CNY",
-          "original_amount": null,
-          "exchange_rate": "1.000000",
-          "settlement_status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "is_fx_detected": false,
           "items": [
             {
               "item_name": "咸蛋黄拌面",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "16.80",
@@ -442,7 +290,6 @@
             },
             {
               "item_name": "饭卡充值",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "20.00",
@@ -453,33 +300,24 @@
             }
           ],
           "raw_input_text": "咸蛋黄拌面 16.8-0.15 + 饭卡充值 20-1.08*3 #饮食",
-          "merchant_or_note": "咸蛋黄拌面 + 饭卡充值"
+          "merchant_or_note": "咸蛋黄拌面 + 饭卡充值",
+          "discount": "3.39"
         }
       },
       {
         "id": "dsl_cross_pool_proportional_exact",
         "input": {
           "rawText": "测试1 20 #日常 + 测试2 10 #弹性 = 15",
-          "txDate": "2026-11-15",
-          "fxConfig": null
+          "txDate": "2026-11-15"
         },
         "expected": {
           "tx_type": "EXPENSE",
           "total_gross": "30.00",
-          "platform_discount": "0.00",
-          "payment_discount": "15.00",
           "total_net": "15.00",
           "allocation_mode": "PROPORTIONAL",
-          "original_currency": "CNY",
-          "original_amount": null,
-          "exchange_rate": "1.000000",
-          "settlement_status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "is_fx_detected": false,
           "items": [
             {
               "item_name": "测试1",
-              "category_id": "CAT_CLEAN",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "20.00",
@@ -490,7 +328,6 @@
             },
             {
               "item_name": "测试2",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_FLEX",
               "project_tag_id": null,
               "item_gross": "10.00",
@@ -501,33 +338,24 @@
             }
           ],
           "raw_input_text": "测试1 20 #日常 + 测试2 10 #弹性 = 15",
-          "merchant_or_note": "测试1 + 测试2"
+          "merchant_or_note": "测试1 + 测试2",
+          "discount": "15.00"
         }
       },
       {
         "id": "dsl_cross_pool_proportional_3way_tail_diff",
         "input": {
           "rawText": "螺蛳粉 10 #饮食 + 抽纸 10 #日常 + 小药盒 10 #应急 = 20",
-          "txDate": "2026-11-15",
-          "fxConfig": null
+          "txDate": "2026-11-15"
         },
         "expected": {
           "tx_type": "EXPENSE",
           "total_gross": "30.00",
-          "platform_discount": "0.00",
-          "payment_discount": "10.00",
           "total_net": "20.00",
           "allocation_mode": "PROPORTIONAL",
-          "original_currency": "CNY",
-          "original_amount": null,
-          "exchange_rate": "1.000000",
-          "settlement_status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "is_fx_detected": false,
           "items": [
             {
               "item_name": "螺蛳粉",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "10.00",
@@ -538,7 +366,6 @@
             },
             {
               "item_name": "抽纸",
-              "category_id": "CAT_CLEAN",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "10.00",
@@ -549,7 +376,6 @@
             },
             {
               "item_name": "小药盒",
-              "category_id": "CAT_MEDICAL",
               "budget_pool_id": "POOL_EMERGENCY",
               "project_tag_id": null,
               "item_gross": "10.00",
@@ -560,33 +386,24 @@
             }
           ],
           "raw_input_text": "螺蛳粉 10 #饮食 + 抽纸 10 #日常 + 小药盒 10 #应急 = 20",
-          "merchant_or_note": "螺蛳粉 + 抽纸 + 小药盒"
+          "merchant_or_note": "螺蛳粉 + 抽纸 + 小药盒",
+          "discount": "10.00"
         }
       },
       {
         "id": "dsl_cross_category_prime_weights_tail_diff",
         "input": {
           "rawText": "面包 7 #饮食 + 洗发水 11 #日常 + 鼠标垫 13 #弹性 = 25",
-          "txDate": "2026-11-15",
-          "fxConfig": null
+          "txDate": "2026-11-15"
         },
         "expected": {
           "tx_type": "EXPENSE",
           "total_gross": "31.00",
-          "platform_discount": "0.00",
-          "payment_discount": "6.00",
           "total_net": "25.00",
           "allocation_mode": "PROPORTIONAL",
-          "original_currency": "CNY",
-          "original_amount": null,
-          "exchange_rate": "1.000000",
-          "settlement_status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "is_fx_detected": false,
           "items": [
             {
               "item_name": "面包",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "7.00",
@@ -597,7 +414,6 @@
             },
             {
               "item_name": "洗发水",
-              "category_id": "CAT_CLEAN",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "11.00",
@@ -608,7 +424,6 @@
             },
             {
               "item_name": "鼠标垫",
-              "category_id": "CAT_DIGITAL_SUB",
               "budget_pool_id": "POOL_FLEX",
               "project_tag_id": null,
               "item_gross": "13.00",
@@ -619,33 +434,24 @@
             }
           ],
           "raw_input_text": "面包 7 #饮食 + 洗发水 11 #日常 + 鼠标垫 13 #弹性 = 25",
-          "merchant_or_note": "面包 + 洗发水 + 鼠标垫"
+          "merchant_or_note": "面包 + 洗发水 + 鼠标垫",
+          "discount": "6.00"
         }
       },
       {
         "id": "dsl_primary_item_monopoly",
         "input": {
           "rawText": "*核心开发板 35 #电子电路与开发 + 凑单纸巾 15 #日常 = 40",
-          "txDate": "2026-11-15",
-          "fxConfig": null
+          "txDate": "2026-11-15"
         },
         "expected": {
           "tx_type": "EXPENSE",
           "total_gross": "50.00",
-          "platform_discount": "0.00",
-          "payment_discount": "10.00",
           "total_net": "40.00",
           "allocation_mode": "PRIMARY_ITEM",
-          "original_currency": "CNY",
-          "original_amount": null,
-          "exchange_rate": "1.000000",
-          "settlement_status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "is_fx_detected": false,
           "items": [
             {
               "item_name": "核心开发板",
-              "category_id": "CAT_EE_DEV",
               "budget_pool_id": "POOL_FLEX",
               "project_tag_id": null,
               "item_gross": "35.00",
@@ -656,7 +462,6 @@
             },
             {
               "item_name": "凑单纸巾",
-              "category_id": "CAT_CLEAN",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "15.00",
@@ -667,33 +472,24 @@
             }
           ],
           "raw_input_text": "*核心开发板 35 #电子电路与开发 + 凑单纸巾 15 #日常 = 40",
-          "merchant_or_note": "核心开发板 + 凑单纸巾"
+          "merchant_or_note": "核心开发板 + 凑单纸巾",
+          "discount": "10.00"
         }
       },
       {
         "id": "dsl_project_tag_inheritance_and_override",
         "input": {
           "rawText": "N2词汇书 38 + N2真题 52 #N2 = 75",
-          "txDate": "2026-11-15",
-          "fxConfig": null
+          "txDate": "2026-11-15"
         },
         "expected": {
           "tx_type": "EXPENSE",
           "total_gross": "90.00",
-          "platform_discount": "0.00",
-          "payment_discount": "15.00",
           "total_net": "75.00",
           "allocation_mode": "PROPORTIONAL",
-          "original_currency": "CNY",
-          "original_amount": null,
-          "exchange_rate": "1.000000",
-          "settlement_status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "is_fx_detected": false,
           "items": [
             {
               "item_name": "N2词汇书",
-              "category_id": "CAT_EXAM_CERT",
               "budget_pool_id": "POOL_FLEX",
               "project_tag_id": "TAG_JLPT_N2",
               "item_gross": "38.00",
@@ -704,7 +500,6 @@
             },
             {
               "item_name": "N2真题",
-              "category_id": "CAT_EXAM_CERT",
               "budget_pool_id": "POOL_FLEX",
               "project_tag_id": "TAG_JLPT_N2",
               "item_gross": "52.00",
@@ -715,33 +510,24 @@
             }
           ],
           "raw_input_text": "N2词汇书 38 + N2真题 52 #N2 = 75",
-          "merchant_or_note": "N2词汇书 + N2真题"
+          "merchant_or_note": "N2词汇书 + N2真题",
+          "discount": "15.00"
         }
       },
       {
         "id": "dsl_inner_plus_not_split_when_followed_by_digit",
         "input": {
           "rawText": "食堂加餐 12+3.5 + 矿泉水 2 #饮食 = 15",
-          "txDate": "2026-11-15",
-          "fxConfig": null
+          "txDate": "2026-11-15"
         },
         "expected": {
           "tx_type": "EXPENSE",
           "total_gross": "17.50",
-          "platform_discount": "0.00",
-          "payment_discount": "2.50",
           "total_net": "15.00",
           "allocation_mode": "PROPORTIONAL",
-          "original_currency": "CNY",
-          "original_amount": null,
-          "exchange_rate": "1.000000",
-          "settlement_status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "is_fx_detected": false,
           "items": [
             {
               "item_name": "食堂加餐",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "15.50",
@@ -752,7 +538,6 @@
             },
             {
               "item_name": "矿泉水",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "2.00",
@@ -763,156 +548,24 @@
             }
           ],
           "raw_input_text": "食堂加餐 12+3.5 + 矿泉水 2 #饮食 = 15",
-          "merchant_or_note": "食堂加餐 + 矿泉水"
-        }
-      },
-      {
-        "id": "dsl_fx_explicit_hold_default_cashback",
-        "input": {
-          "rawText": "Porkbun域名 $4.35 冻结31.95 #数字服务",
-          "txDate": "2026-11-15",
-          "fxConfig": {
-            "defaultHoldRatio": "1.020",
-            "defaultCashbackRate": "0.0100"
-          }
-        },
-        "expected": {
-          "tx_type": "EXPENSE",
-          "total_gross": "31.32",
-          "platform_discount": "0.00",
-          "payment_discount": "0.31",
-          "total_net": "31.01",
-          "allocation_mode": "SINGLE",
-          "original_currency": "USD",
-          "original_amount": "4.35",
-          "exchange_rate": "7.200000",
-          "settlement_status": "PENDING_HOLD",
-          "hold_amount_cny": "31.95",
-          "fx_cashback_rate": "0.0100",
-          "is_fx_detected": true,
-          "items": [
-            {
-              "item_name": "Porkbun域名",
-              "category_id": "CAT_DIGITAL_SUB",
-              "budget_pool_id": "POOL_FLEX",
-              "project_tag_id": null,
-              "item_gross": "31.32",
-              "allocated_discount": "0.31",
-              "item_net": "31.01",
-              "is_primary_item": true,
-              "raw_formula_expr": "$4.35"
-            }
-          ],
-          "raw_input_text": "Porkbun域名 $4.35 冻结31.95 #数字服务",
-          "merchant_or_note": "Porkbun域名"
-        }
-      },
-      {
-        "id": "dsl_fx_auto_hold_zero_cashback_usd",
-        "input": {
-          "rawText": "Cloud服务 $20 #数字服务",
-          "txDate": "2026-11-15",
-          "fxConfig": {
-            "defaultHoldRatio": "1.020",
-            "defaultCashbackRate": "0.0000"
-          }
-        },
-        "expected": {
-          "tx_type": "EXPENSE",
-          "total_gross": "144.00",
-          "platform_discount": "0.00",
-          "payment_discount": "0.00",
-          "total_net": "144.00",
-          "allocation_mode": "SINGLE",
-          "original_currency": "USD",
-          "original_amount": "20.00",
-          "exchange_rate": "7.200000",
-          "settlement_status": "PENDING_HOLD",
-          "hold_amount_cny": "146.88",
-          "fx_cashback_rate": "0.0000",
-          "is_fx_detected": true,
-          "items": [
-            {
-              "item_name": "Cloud服务",
-              "category_id": "CAT_DIGITAL_SUB",
-              "budget_pool_id": "POOL_FLEX",
-              "project_tag_id": null,
-              "item_gross": "144.00",
-              "allocated_discount": "0.00",
-              "item_net": "144.00",
-              "is_primary_item": true,
-              "raw_formula_expr": "$20.00"
-            }
-          ],
-          "raw_input_text": "Cloud服务 $20 #数字服务",
-          "merchant_or_note": "Cloud服务"
-        }
-      },
-      {
-        "id": "dsl_fx_jpy_integer_amount_auto_hold",
-        "input": {
-          "rawText": "日本书店 6500 JPY #学习资料",
-          "txDate": "2026-11-15",
-          "fxConfig": {
-            "defaultHoldRatio": "1.020",
-            "defaultCashbackRate": "0.0100"
-          }
-        },
-        "expected": {
-          "tx_type": "EXPENSE",
-          "total_gross": "312.00",
-          "platform_discount": "0.00",
-          "payment_discount": "3.12",
-          "total_net": "308.88",
-          "allocation_mode": "SINGLE",
-          "original_currency": "JPY",
-          "original_amount": "6500",
-          "exchange_rate": "0.048000",
-          "settlement_status": "PENDING_HOLD",
-          "hold_amount_cny": "318.24",
-          "fx_cashback_rate": "0.0100",
-          "is_fx_detected": true,
-          "items": [
-            {
-              "item_name": "日本书店",
-              "category_id": "CAT_STUDY_PRINT",
-              "budget_pool_id": "POOL_FLEX",
-              "project_tag_id": null,
-              "item_gross": "312.00",
-              "allocated_discount": "3.12",
-              "item_net": "308.88",
-              "is_primary_item": true,
-              "raw_formula_expr": "JPY 6500"
-            }
-          ],
-          "raw_input_text": "日本书店 6500 JPY #学习资料",
-          "merchant_or_note": "日本书店"
+          "merchant_or_note": "食堂加餐 + 矿泉水",
+          "discount": "2.50"
         }
       },
       {
         "id": "dsl_legacy_at_account_marker_ignored",
         "input": {
           "rawText": "瑞幸咖啡 12.5 @花呗 #饮食",
-          "txDate": "2026-11-15",
-          "fxConfig": null
+          "txDate": "2026-11-15"
         },
         "expected": {
           "tx_type": "EXPENSE",
           "total_gross": "12.50",
-          "platform_discount": "0.00",
-          "payment_discount": "0.00",
           "total_net": "12.50",
           "allocation_mode": "SINGLE",
-          "original_currency": "CNY",
-          "original_amount": null,
-          "exchange_rate": "1.000000",
-          "settlement_status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "is_fx_detected": false,
           "items": [
             {
               "item_name": "瑞幸咖啡",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "project_tag_id": null,
               "item_gross": "12.50",
@@ -923,7 +576,8 @@
             }
           ],
           "raw_input_text": "瑞幸咖啡 12.5 @花呗 #饮食",
-          "merchant_or_note": "瑞幸咖啡"
+          "merchant_or_note": "瑞幸咖啡",
+          "discount": "0.00"
         }
       }
     ],
@@ -936,13 +590,11 @@
             {
               "name": "ItemA",
               "gross": "20.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY"
             },
             {
               "name": "ItemB",
               "gross": "10.00",
-              "category_id": "CAT_DIGITAL_SUB",
               "budget_pool_id": "POOL_FLEX"
             }
           ],
@@ -953,7 +605,6 @@
           {
             "name": "ItemA",
             "gross": "20.00",
-            "category_id": "CAT_FOOD",
             "budget_pool_id": "POOL_DAILY",
             "allocated_discount": "10.00",
             "net": "10.00"
@@ -961,7 +612,6 @@
           {
             "name": "ItemB",
             "gross": "10.00",
-            "category_id": "CAT_DIGITAL_SUB",
             "budget_pool_id": "POOL_FLEX",
             "allocated_discount": "5.00",
             "net": "5.00"
@@ -976,19 +626,16 @@
             {
               "name": "A",
               "gross": "10.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY"
             },
             {
               "name": "B",
               "gross": "10.00",
-              "category_id": "CAT_CLOTH",
               "budget_pool_id": "POOL_FLEX"
             },
             {
               "name": "C",
               "gross": "10.00",
-              "category_id": "CAT_MEDICAL",
               "budget_pool_id": "POOL_EMERGENCY"
             }
           ],
@@ -999,7 +646,6 @@
           {
             "name": "A",
             "gross": "10.00",
-            "category_id": "CAT_FOOD",
             "budget_pool_id": "POOL_DAILY",
             "allocated_discount": "3.33",
             "net": "6.67"
@@ -1007,7 +653,6 @@
           {
             "name": "B",
             "gross": "10.00",
-            "category_id": "CAT_CLOTH",
             "budget_pool_id": "POOL_FLEX",
             "allocated_discount": "3.33",
             "net": "6.67"
@@ -1015,7 +660,6 @@
           {
             "name": "C",
             "gross": "10.00",
-            "category_id": "CAT_MEDICAL",
             "budget_pool_id": "POOL_EMERGENCY",
             "allocated_discount": "3.34",
             "net": "6.66"
@@ -1030,19 +674,16 @@
             {
               "name": "A",
               "gross": "10.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY"
             },
             {
               "name": "B",
               "gross": "10.00",
-              "category_id": "CAT_CLOTH",
               "budget_pool_id": "POOL_FLEX"
             },
             {
               "name": "C",
               "gross": "10.00",
-              "category_id": "CAT_MEDICAL",
               "budget_pool_id": "POOL_EMERGENCY"
             }
           ],
@@ -1053,7 +694,6 @@
           {
             "name": "A",
             "gross": "10.00",
-            "category_id": "CAT_FOOD",
             "budget_pool_id": "POOL_DAILY",
             "allocated_discount": "3.67",
             "net": "6.33"
@@ -1061,7 +701,6 @@
           {
             "name": "B",
             "gross": "10.00",
-            "category_id": "CAT_CLOTH",
             "budget_pool_id": "POOL_FLEX",
             "allocated_discount": "3.67",
             "net": "6.33"
@@ -1069,7 +708,6 @@
           {
             "name": "C",
             "gross": "10.00",
-            "category_id": "CAT_MEDICAL",
             "budget_pool_id": "POOL_EMERGENCY",
             "allocated_discount": "3.66",
             "net": "6.34"
@@ -1084,19 +722,16 @@
             {
               "name": "Bread",
               "gross": "7.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY"
             },
             {
               "name": "Shampoo",
               "gross": "11.00",
-              "category_id": "CAT_CLEAN",
               "budget_pool_id": "POOL_DAILY"
             },
             {
               "name": "Mousepad",
               "gross": "13.00",
-              "category_id": "CAT_DIGITAL_SUB",
               "budget_pool_id": "POOL_FLEX"
             }
           ],
@@ -1107,7 +742,6 @@
           {
             "name": "Bread",
             "gross": "7.00",
-            "category_id": "CAT_FOOD",
             "budget_pool_id": "POOL_DAILY",
             "allocated_discount": "1.35",
             "net": "5.65"
@@ -1115,7 +749,6 @@
           {
             "name": "Shampoo",
             "gross": "11.00",
-            "category_id": "CAT_CLEAN",
             "budget_pool_id": "POOL_DAILY",
             "allocated_discount": "2.13",
             "net": "8.87"
@@ -1123,7 +756,6 @@
           {
             "name": "Mousepad",
             "gross": "13.00",
-            "category_id": "CAT_DIGITAL_SUB",
             "budget_pool_id": "POOL_FLEX",
             "allocated_discount": "2.52",
             "net": "10.48"
@@ -1138,14 +770,12 @@
             {
               "name": "MCU",
               "gross": "35.00",
-              "category_id": "CAT_EE_DEV",
               "budget_pool_id": "POOL_FLEX",
               "is_primary": true
             },
             {
               "name": "Tissue",
               "gross": "15.00",
-              "category_id": "CAT_CLEAN",
               "budget_pool_id": "POOL_DAILY",
               "is_primary": false
             }
@@ -1157,7 +787,6 @@
           {
             "name": "MCU",
             "gross": "35.00",
-            "category_id": "CAT_EE_DEV",
             "budget_pool_id": "POOL_FLEX",
             "is_primary": true,
             "allocated_discount": "10.00",
@@ -1166,7 +795,6 @@
           {
             "name": "Tissue",
             "gross": "15.00",
-            "category_id": "CAT_CLEAN",
             "budget_pool_id": "POOL_DAILY",
             "is_primary": false,
             "allocated_discount": "0.00",
@@ -1182,13 +810,11 @@
             {
               "name": "A",
               "gross": "20.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY"
             },
             {
               "name": "B",
               "gross": "15.00",
-              "category_id": "CAT_FLEX",
               "budget_pool_id": "POOL_FLEX"
             }
           ],
@@ -1203,7 +829,6 @@
           {
             "name": "A",
             "gross": "20.00",
-            "category_id": "CAT_FOOD",
             "budget_pool_id": "POOL_DAILY",
             "allocated_discount": "2.50",
             "net": "17.50"
@@ -1211,7 +836,6 @@
           {
             "name": "B",
             "gross": "15.00",
-            "category_id": "CAT_FLEX",
             "budget_pool_id": "POOL_FLEX",
             "allocated_discount": "3.50",
             "net": "11.50"
@@ -1226,13 +850,11 @@
             {
               "name": "A",
               "gross": "10.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY"
             },
             {
               "name": "B",
               "gross": "20.00",
-              "category_id": "CAT_FLEX",
               "budget_pool_id": "POOL_FLEX"
             }
           ],
@@ -1243,7 +865,6 @@
           {
             "name": "A",
             "gross": "10.00",
-            "category_id": "CAT_FOOD",
             "budget_pool_id": "POOL_DAILY",
             "allocated_discount": "0.00",
             "net": "10.00"
@@ -1251,7 +872,6 @@
           {
             "name": "B",
             "gross": "20.00",
-            "category_id": "CAT_FLEX",
             "budget_pool_id": "POOL_FLEX",
             "allocated_discount": "-2.50",
             "net": "22.50"
@@ -1288,7 +908,6 @@
             {
               "name": "午餐便当",
               "gross": "15.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "is_primary": true
             }
@@ -1312,7 +931,6 @@
             {
               "name": "午餐便当",
               "gross": "15.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "is_primary": true,
               "allocated_discount": "4.01",
@@ -1329,19 +947,16 @@
             {
               "name": "A",
               "gross": "10.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY"
             },
             {
               "name": "B",
               "gross": "10.00",
-              "category_id": "CAT_CLOTH",
               "budget_pool_id": "POOL_FLEX"
             },
             {
               "name": "C",
               "gross": "10.00",
-              "category_id": "CAT_MEDICAL",
               "budget_pool_id": "POOL_EMERGENCY"
             }
           ],
@@ -1364,7 +979,6 @@
             {
               "name": "A",
               "gross": "10.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "allocated_discount": "3.00",
               "net": "7.00"
@@ -1372,7 +986,6 @@
             {
               "name": "B",
               "gross": "10.00",
-              "category_id": "CAT_CLOTH",
               "budget_pool_id": "POOL_FLEX",
               "allocated_discount": "3.00",
               "net": "7.00"
@@ -1380,7 +993,6 @@
             {
               "name": "C",
               "gross": "10.00",
-              "category_id": "CAT_MEDICAL",
               "budget_pool_id": "POOL_EMERGENCY",
               "allocated_discount": "3.01",
               "net": "6.99"
@@ -1396,13 +1008,11 @@
             {
               "name": "X",
               "gross": "12.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY"
             },
             {
               "name": "Y",
               "gross": "18.00",
-              "category_id": "CAT_DAILY_GOODS",
               "budget_pool_id": "POOL_FLEX"
             }
           ],
@@ -1425,7 +1035,6 @@
             {
               "name": "X",
               "gross": "12.00",
-              "category_id": "CAT_FOOD",
               "budget_pool_id": "POOL_DAILY",
               "allocated_discount": "2.00",
               "net": "10.00"
@@ -1433,106 +1042,11 @@
             {
               "name": "Y",
               "gross": "18.00",
-              "category_id": "CAT_DAILY_GOODS",
               "budget_pool_id": "POOL_FLEX",
               "allocated_discount": "3.00",
               "net": "15.00"
             }
           ]
-        }
-      }
-    ],
-    "mastercard_fx_lifecycle": [
-      {
-        "id": "fx_usd_default_1pct_hold",
-        "input": {
-          "foreignAmount": "4.35",
-          "holdAmountCny": "31.95",
-          "holdRatio": "1.020",
-          "cashbackRate": "0.0100"
-        },
-        "expected": {
-          "status": "PENDING_HOLD",
-          "hold_amount_cny": "31.95",
-          "total_gross": "31.32",
-          "payment_discount": "0.31",
-          "total_net": "31.01",
-          "exchange_rate": "7.200000"
-        }
-      },
-      {
-        "id": "fx_usd_default_1pct_settled",
-        "input": {
-          "foreignAmount": "4.35",
-          "holdAmountCny": "31.95",
-          "settledAmountCny": "31.20",
-          "holdRatio": "1.020",
-          "cashbackRate": "0.0100"
-        },
-        "expected": {
-          "status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "released_to_available": "0.75",
-          "total_gross": "31.20",
-          "payment_discount": "0.31",
-          "total_net": "30.89",
-          "exchange_rate": "7.172414"
-        }
-      },
-      {
-        "id": "fx_usd_zero_cashback_hold",
-        "input": {
-          "foreignAmount": "10.00",
-          "holdAmountCny": "73.44",
-          "holdRatio": "1.020",
-          "cashbackRate": "0.0000"
-        },
-        "expected": {
-          "status": "PENDING_HOLD",
-          "hold_amount_cny": "73.44",
-          "total_gross": "72.00",
-          "payment_discount": "0.00",
-          "total_net": "72.00",
-          "exchange_rate": "7.200000"
-        }
-      },
-      {
-        "id": "fx_usd_zero_cashback_settled",
-        "input": {
-          "foreignAmount": "10.00",
-          "holdAmountCny": "73.44",
-          "settledAmountCny": "72.15",
-          "holdRatio": "1.020",
-          "cashbackRate": "0.0000"
-        },
-        "expected": {
-          "status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "released_to_available": "1.29",
-          "total_gross": "72.15",
-          "payment_discount": "0.00",
-          "total_net": "72.15",
-          "exchange_rate": "7.215000"
-        }
-      },
-      {
-        "id": "fx_usd_cashback_cap_clamped",
-        "input": {
-          "foreignAmount": "10.00",
-          "holdAmountCny": "73.44",
-          "settledAmountCny": "72.00",
-          "holdRatio": "1.020",
-          "cashbackRate": "0.0100",
-          "monthlyRemainingCapCny": "0.25"
-        },
-        "expected": {
-          "status": "SETTLED",
-          "hold_amount_cny": "0.00",
-          "released_to_available": "1.44",
-          "total_gross": "72.00",
-          "payment_discount": "0.25",
-          "total_net": "71.75",
-          "exchange_rate": "7.200000"
         }
       }
     ],
