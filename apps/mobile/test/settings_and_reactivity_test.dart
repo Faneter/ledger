@@ -61,8 +61,7 @@ void main() {
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     expect(find.text('外观与主题'), findsOneWidget);
-    expect(find.text('外币默认参数'), findsOneWidget);
-    expect(find.byType(MorphGroupedSection), findsAtLeastNWidgets(3));
+    expect(find.byType(MorphGroupedSection), findsAtLeastNWidgets(2));
     expect(find.byType(MorphListTile), findsAtLeastNWidgets(2));
     expect(find.text('已从系统壁纸提取动态主题色'), findsOneWidget);
 
@@ -79,20 +78,6 @@ void main() {
     appWidget = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(engine.useMonetColor, isFalse);
     expect(appWidget.theme!.colorScheme.primary, isNot(monetPrimary));
-
-    // Update FX settings from SettingsPage
-    final holdField = find.widgetWithText(TextField, '冻结比例');
-    await tester.ensureVisible(holdField);
-    await tester.enterText(holdField, '105');
-    final fxSaveBtn = find.text('保存');
-    await Scrollable.ensureVisible(
-      tester.element(fxSaveBtn),
-      alignment: 0.5,
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(fxSaveBtn);
-    await tester.pumpAndSettle();
-    expect(engine.settings['fx_default_hold_ratio'], '1.050');
 
     // Return to Overview and switch month prevYm -> currYm: rollover happens automatically!
     await tester.pageBack();
@@ -698,7 +683,6 @@ void main() {
       title: '校园网月费',
       cronCycle: 'MONTHLY',
       triggerDay: 1,
-      currency: 'CNY',
       amount: '30.00',
       budgetPoolId: 'POOL_DAILY',
     );
@@ -780,7 +764,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('交易金额'), findsOneWidget);
+    expect(find.text('交易金额 (CNY)'), findsOneWidget);
     await tester.tap(find.text('收入'));
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -1048,10 +1032,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    // QuickRecordSheet directly opens VisualRecordForm using MorphSelectField, MorphFilterChipBar, and showMorphDatePicker
+    // QuickRecordSheet directly opens VisualRecordForm using MorphFilterChipBar and showMorphDatePicker
     await tester.tap(find.byTooltip('记一笔'));
     await tester.pumpAndSettle();
-    expect(find.byType(MorphSelectField<String>), findsOneWidget);
     expect(find.byType(MorphFilterChipBar<String>), findsWidgets);
 
     await tester.tap(find.byTooltip('选择账单日期'));

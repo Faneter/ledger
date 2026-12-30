@@ -45,7 +45,6 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
         title: res.title,
         cronCycle: res.cronCycle,
         triggerDay: res.triggerDay,
-        currency: res.currency,
         amount: res.amount,
         budgetPoolId: res.budgetPoolId,
       );
@@ -147,7 +146,7 @@ class _RecurringRulesViewState extends State<RecurringRulesView> {
                             ),
                           ),
                           Text(
-                            '${rule['currency']} ${rule['amount']}',
+                            '¥${rule['amount']}',
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
                               color: cs.primary,

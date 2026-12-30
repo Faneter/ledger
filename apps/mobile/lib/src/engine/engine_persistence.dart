@@ -55,12 +55,11 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
 
   Map<String, dynamic> _buildDiskSnapshotMap() {
     return <String, dynamic>{
-      'schemaVersion': 1,
+      'schemaVersion': 2,
       'nodeId': hlc.nodeId,
       'exportedAt': _nowIso(),
       'budgetPools': List<Map<String, dynamic>>.of(budgetPools),
       'monthlyBudgets': List<Map<String, dynamic>>.of(monthlyBudgets),
-      'categories': List<Map<String, dynamic>>.of(categories),
       'projectTags': List<Map<String, dynamic>>.of(projectTags),
       'recurringRules': List<Map<String, dynamic>>.of(recurringRules),
       'transactions': List<Map<String, dynamic>>.of(transactions),
@@ -77,7 +76,7 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
       'hlcLastPhysicalTimeMs': hlc.lastPhysicalTimeMs,
       'hlcCounter': hlc.counter,
       'conflicts': List<Map<String, dynamic>>.of(conflicts),
-      'dismissedRecurringRuleIds': dismissedRecurringRuleIds.toList(),
+      'dismissedRecurringKeys': dismissedRecurringKeys.toList(),
       'txSeq': _txSeq,
       'itemSeq': _itemSeq,
     };
@@ -222,14 +221,22 @@ mixin _LedgerEnginePersistenceMixin on _LedgerEngineBase {
         conflicts = (map['conflicts'] as List<dynamic>)
             .whereType<Map<dynamic, dynamic>>()
             .map((e) => Map<String, dynamic>.from(e))
-            .where((c) => c['conflict_type'] != 'VOUCHER_DOUBLE_SPEND')
+            .where((c) => c['conflict_type'] == 'CONCURRENT_TX_EDIT')
             .toList();
       }
-      if (map['dismissedRecurringRuleIds'] is List) {
-        dismissedRecurringRuleIds =
+      if (map['dismissedRecurringKeys'] is List) {
+        dismissedRecurringKeys = (map['dismissedRecurringKeys'] as List<dynamic>)
+            .map((e) => e.toString())
+            .where((k) => k.contains(':'))
+            .toSet();
+      } else if (map['dismissedRecurringRuleIds'] is List) {
+        // Migrate legacy permanent rule IDs into current-month-scoped keys.
+        final ym = getLocalTodayDateStr().substring(0, 7);
+        dismissedRecurringKeys =
             (map['dismissedRecurringRuleIds'] as List<dynamic>)
                 .map((e) => _asInt(e))
                 .where((id) => id > 0)
+                .map((id) => '$ym:$id')
                 .toSet();
       }
       _txSeq = math.max(_txSeq, _asInt(map['txSeq']));

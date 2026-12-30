@@ -5,8 +5,6 @@ import 'package:morph_ui/morph_ui.dart'
 
 import 'ledger_engine.dart';
 
-export 'widgets/settle_fx_dialog.dart';
-
 /// Looks up the display name for a budget pool ID.
 String poolNameById(FlutterLedgerEngine engine, String? poolId) {
   if (poolId == null || poolId.isEmpty) return '未分配池';
@@ -88,8 +86,7 @@ Future<Map<String, String?>?> showTargetPickerSheet(
   String? currentProjectTagId,
   String title = '调整归属预算池 / 专项',
 }) async {
-  final activeTags =
-      engine.projectTags.where((t) => t['is_active'] != false).toList();
+  final activeTags = engine.getActiveProjectTags();
   final options = <MorphOptionItem<String>>[
     for (final pool in engine.budgetPools)
       MorphOptionItem<String>(

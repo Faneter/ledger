@@ -34,55 +34,19 @@ class DslSplitPreviewSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (preview?['is_fx_detected'] == true) ...<Widget>[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.orange.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
-            ),
-            child: Row(
-              children: <Widget>[
-                Icon(
-                  Icons.currency_exchange,
-                  size: 16,
-                  color: Theme.of(context).brightness == Brightness.dark
-                      ? Colors.orange.shade300
-                      : Colors.orange.shade800,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '已识别外币消费 (${parsed?['original_currency']} ${parsed?['original_amount']})，将按预授权冻结 ¥${parsed?['hold_amount_cny']} 挂起待清算',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).brightness == Brightness.dark
-                          ? Colors.orange.shade200
-                          : Colors.orange.shade900,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-
         // Live Split Preview Sandbox
         if (parsed != null && parsedItems.isNotEmpty) ...<Widget>[
-          if (preview?['is_fx_detected'] == true) const SizedBox(height: 8),
           Builder(
             builder: (context) {
               final hasDiscount =
-                  (parsed['payment_discount'] as String? ?? '0.00') != '0.00';
+                  (parsed['discount'] as String? ?? '0.00') != '0.00';
               final isMultiItem = parsedItems.length > 1;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   if (hasDiscount) ...<Widget>[
                     Text(
-                      '原价 ¥${parsed['total_gross']} · 优惠 -¥${parsed['payment_discount']}',
+                      '原价 ¥${parsed['total_gross']} · 优惠 -¥${parsed['discount']}',
                       style: Theme.of(context)
                           .textTheme
                           .bodySmall

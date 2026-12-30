@@ -96,16 +96,12 @@ class RustCoreBridge {
 
   Map<String, dynamic> parseQuickInputDsl(
     String rawText, {
-    List<Map<String, dynamic>>? categories,
     List<Map<String, dynamic>>? projectTags,
     List<Map<String, dynamic>>? budgetPools,
-    Map<String, dynamic>? fxConfig,
   }) {
     final context = <String, dynamic>{
-      if (categories != null) 'categories': categories,
       if (projectTags != null) 'projectTags': projectTags,
       if (budgetPools != null) 'budgetPools': budgetPools,
-      if (fxConfig != null) 'fxConfig': fxConfig,
     };
     return _invokeMap(<String, dynamic>{
       'op': 'parse_quick_input_dsl',
@@ -146,30 +142,6 @@ class RustCoreBridge {
         'mode': mode,
         if (manualNets != null)
           'manualNets': manualNets.map((v) => v.toString()).toList(),
-      });
-
-  // --------------------------------------------------------------------------
-  // Mastercard FX Lifecycle
-  // --------------------------------------------------------------------------
-
-  Map<String, dynamic> processMastercardFxLifecycle({
-    required Object foreignAmount,
-    required Object holdAmountCny,
-    Object? settledAmountCny,
-    Object? holdRatio,
-    Object? cashbackRate,
-    Object? monthlyRemainingCapCny,
-  }) =>
-      _invokeMap(<String, dynamic>{
-        'op': 'process_mastercard_fx_lifecycle',
-        'foreignAmount': foreignAmount.toString(),
-        'holdAmountCny': holdAmountCny.toString(),
-        if (settledAmountCny != null)
-          'settledAmountCny': settledAmountCny.toString(),
-        if (holdRatio != null) 'holdRatio': holdRatio.toString(),
-        if (cashbackRate != null) 'cashbackRate': cashbackRate.toString(),
-        if (monthlyRemainingCapCny != null)
-          'monthlyRemainingCapCny': monthlyRemainingCapCny.toString(),
       });
 
   // --------------------------------------------------------------------------

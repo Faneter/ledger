@@ -6,8 +6,6 @@ import 'package:morph_ui/morph_ui.dart'
         MorphAlertDialog,
         MorphCard,
         MorphDialogAction,
-        MorphPill,
-        MorphPillSize,
         MorphSheetScaffold,
         showMorphBottomSheet,
         showMorphDialog;
@@ -251,8 +249,8 @@ class _DailyBudgetProgressPainter extends CustomPainter {
 }
 
 /// Card 1: Full-Month Overview Card focusing on water-level cushion, rollover
-/// carryover badge, clickable savings pill, full-width segmented progress bar
-/// with elapsed-day time anchor, and optional pending FX hold badge.
+/// carryover badge, clickable savings pill, and full-width segmented progress bar
+/// with elapsed-day time anchor.
 class MonthlyOverviewCard extends StatelessWidget {
   const MonthlyOverviewCard({
     super.key,
@@ -268,12 +266,6 @@ class MonthlyOverviewCard extends StatelessWidget {
     this.totalMonthRollover = 0.0,
     this.hasMonthlyRollover = false,
     this.monthlyRemainingPercent,
-    this.monthlyVoucherSavedText = '0.00',
-    this.monthlyOrderDiscountSavedText = '0.00',
-    this.monthlyPendingHoldTotal = 0.0,
-    this.monthlyPendingHoldTotalText = '0.00',
-    this.monthlyPendingHoldCount = 0,
-    this.onTapPendingHold,
     this.timeProgress,
   });
 
@@ -289,17 +281,10 @@ class MonthlyOverviewCard extends StatelessWidget {
   final double totalMonthRollover;
   final bool hasMonthlyRollover;
   final double? monthlyRemainingPercent;
-  final String monthlyVoucherSavedText;
-  final String monthlyOrderDiscountSavedText;
-  final double monthlyPendingHoldTotal;
-  final String monthlyPendingHoldTotalText;
-  final int monthlyPendingHoldCount;
-  final VoidCallback? onTapPendingHold;
   final double? timeProgress;
 
   void _showSavingsBreakdownSheet(BuildContext context) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final savedGreenText =
         isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857);
@@ -319,18 +304,6 @@ class MonthlyOverviewCard extends StatelessWidget {
               valueText: '¥$totalMonthSavedText',
               valueColor: savedGreenText,
               isBold: true,
-            ),
-            const Divider(height: 20),
-            _BreakdownRow(
-              label: '券核销 / 平台满减',
-              valueText: '¥$monthlyVoucherSavedText',
-              valueColor: cs.onSurface,
-            ),
-            const SizedBox(height: 10),
-            _BreakdownRow(
-              label: '订单直减 / 凑单返现',
-              valueText: '¥$monthlyOrderDiscountSavedText',
-              valueColor: cs.onSurface,
             ),
           ],
         ),
@@ -393,12 +366,6 @@ class MonthlyOverviewCard extends StatelessWidget {
         ? '含滚存 ${_formatCompactSignedCurrency(totalMonthRollover)}'
         : '含抵扣 ${_formatCompactSignedCurrency(totalMonthRollover)}';
 
-    final showPendingHold =
-        monthlyPendingHoldCount > 0 && monthlyPendingHoldTotal > 0;
-    final holdBg = isDark
-        ? Colors.amber.shade900.withValues(alpha: 0.45)
-        : Colors.amber.shade100;
-    final holdFg = isDark ? Colors.amber.shade200 : Colors.amber.shade900;
     final footerStyle = theme.textTheme.bodySmall?.copyWith(
       fontSize: 13,
       color: mutedColor,
@@ -576,26 +543,6 @@ class MonthlyOverviewCard extends StatelessWidget {
                 ),
               ],
             ),
-
-            if (showPendingHold) ...<Widget>[
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: MorphPill(
-                  icon: Icons.hourglass_top_rounded,
-                  label: '含冻结 ¥$monthlyPendingHoldTotalText',
-                  size: MorphPillSize.compact,
-                  backgroundColor: holdBg,
-                  foregroundColor: holdFg,
-                  tabularFigures: true,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  onTap: onTapPendingHold,
-                ),
-              ),
-            ],
           ],
         ),
       ),
@@ -933,12 +880,6 @@ class DailyAllowanceCard extends StatelessWidget {
     this.totalMonthRollover = 0.0,
     this.hasMonthlyRollover = false,
     this.monthlyRemainingPercent,
-    this.monthlyVoucherSavedText = '0.00',
-    this.monthlyOrderDiscountSavedText = '0.00',
-    this.monthlyPendingHoldTotal = 0.0,
-    this.monthlyPendingHoldTotalText = '0.00',
-    this.monthlyPendingHoldCount = 0,
-    this.onTapPendingHold,
     this.timeProgress,
     this.middleBannerSlot,
     this.warningBadgeSlot,
@@ -967,12 +908,6 @@ class DailyAllowanceCard extends StatelessWidget {
   final double totalMonthRollover;
   final bool hasMonthlyRollover;
   final double? monthlyRemainingPercent;
-  final String monthlyVoucherSavedText;
-  final String monthlyOrderDiscountSavedText;
-  final double monthlyPendingHoldTotal;
-  final String monthlyPendingHoldTotalText;
-  final int monthlyPendingHoldCount;
-  final VoidCallback? onTapPendingHold;
   final double? timeProgress;
   final Widget? middleBannerSlot;
   final Widget? warningBadgeSlot;
@@ -1004,12 +939,6 @@ class DailyAllowanceCard extends StatelessWidget {
           totalMonthRollover: totalMonthRollover,
           hasMonthlyRollover: hasMonthlyRollover,
           monthlyRemainingPercent: monthlyRemainingPercent,
-          monthlyVoucherSavedText: monthlyVoucherSavedText,
-          monthlyOrderDiscountSavedText: monthlyOrderDiscountSavedText,
-          monthlyPendingHoldTotal: monthlyPendingHoldTotal,
-          monthlyPendingHoldTotalText: monthlyPendingHoldTotalText,
-          monthlyPendingHoldCount: monthlyPendingHoldCount,
-          onTapPendingHold: onTapPendingHold,
           timeProgress: timeProgress,
         ),
         const SizedBox(height: 14),

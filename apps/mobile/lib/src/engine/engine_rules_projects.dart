@@ -2,89 +2,83 @@ part of '../ledger_engine.dart';
 
 mixin _LedgerEngineRulesProjectsMixin
     on _LedgerEngineBase, _LedgerEngineDslTransactionsMixin {
-  /// Returns active recurring rules not yet dismissed or recorded in [yearMonth].
+  /// Returns active recurring rules not yet dismissed (for [yearMonth]) or recorded in [yearMonth].
+  /// Matches recorded transactions by `recurring_rule_id` first, falling back to exact `merchant_or_note == title`.
   List<Map<String, dynamic>> getPendingRecurringRules([String? yearMonth]) {
     final ym = yearMonth ?? getLocalTodayDateStr().substring(0, 7);
-    final recordedTitlesThisMonth = <String>{};
+    final recordedRuleIds = <int>{};
+    final recordedTitles = <String>{};
     for (final tx in transactions) {
       final h = tx['header'] as Map<String, dynamic>;
       if (h['is_deleted'] == true) continue;
       final txDate = (h['tx_date'] as String?) ?? '';
       if (!txDate.startsWith(ym)) continue;
+      final rid = h['recurring_rule_id'];
+      if (rid is int) {
+        recordedRuleIds.add(rid);
+      } else if (rid != null) {
+        final parsed = int.tryParse(rid.toString());
+        if (parsed != null) recordedRuleIds.add(parsed);
+      }
       final note = (h['merchant_or_note'] as String?) ?? '';
-      if (note.isNotEmpty) recordedTitlesThisMonth.add(note);
+      if (note.isNotEmpty) recordedTitles.add(note);
     }
 
     return recurringRules
         .where((rule) {
           if (rule['is_active'] != true) return false;
           final id = rule['id'] as int;
-          if (dismissedRecurringRuleIds.contains(id)) return false;
+          if (dismissedRecurringKeys.contains('$ym:$id')) return false;
+          if (recordedRuleIds.contains(id)) return false;
           final title = (rule['title'] as String?) ?? '';
-          return !recordedTitlesThisMonth.contains(title);
+          return !recordedTitles.contains(title);
         })
         .map(_cloneMap)
         .toList();
   }
 
-  void dismissRecurringRule(int ruleId) {
-    dismissedRecurringRuleIds.add(ruleId);
+  /// Dismisses a recurring rule reminder for [yearMonth] only (defaults to current month).
+  void dismissRecurringRule(int ruleId, [String? yearMonth]) {
+    final ym = yearMonth ?? getLocalTodayDateStr().substring(0, 7);
+    dismissedRecurringKeys.add('$ym:$ruleId');
     scheduleSave();
   }
 
   Map<String, dynamic> upsertRecurringRule({
     int? id,
     required String title,
-    String ruleType = 'FIXED_EXPENSE',
     String cronCycle = 'MONTHLY',
     int triggerDay = 1,
-    String currency = 'CNY',
     required String amount,
     String? budgetPoolId,
-    String? categoryId,
-    bool autoReserveBudget = true,
     bool isActive = true,
   }) {
     final amtFormatted = _bridge.formatCny(amount);
     final clampedDay = math.min(31, math.max(1, triggerDay));
-    final upperCurr = currency.toUpperCase();
-    final derivedType =
-        upperCurr == 'CNY' ? ruleType : 'FX_SUBSCRIPTION';
+    final safeCycle = cronCycle == 'YEARLY' ? 'YEARLY' : 'MONTHLY';
 
     if (id != null) {
       final idx = recurringRules.indexWhere((r) => r['id'] == id);
       if (idx == -1) throw ArgumentError('Recurring rule "$id" not found');
       final r = recurringRules[idx];
       r['title'] = title.trim();
-      r['rule_type'] = derivedType;
-      r['cron_cycle'] = cronCycle;
+      r['cron_cycle'] = safeCycle;
       r['trigger_day'] = clampedDay;
-      r['currency'] = upperCurr;
       r['amount'] = amtFormatted;
       r['budget_pool_id'] = budgetPoolId;
-      if (categoryId != null) r['category_id'] = categoryId;
-      r['auto_reserve_budget'] = autoReserveBudget;
       r['is_active'] = isActive;
       _appendOpLog('RECURRING_RULE', '$id', 'UPSERT', r);
       return _cloneMap(r);
     }
 
     _recurringSeq += 1;
-    final preferredCat =
-        derivedType == 'FX_SUBSCRIPTION' ? 'CAT_DIGITAL_SUB' : 'CAT_TELECOM';
-    final fallbackCat =
-        categories.any((c) => c['id'] == preferredCat) ? preferredCat : null;
     final rule = <String, dynamic>{
       'id': _recurringSeq,
       'title': title.trim(),
-      'rule_type': derivedType,
-      'cron_cycle': cronCycle,
+      'cron_cycle': safeCycle,
       'trigger_day': clampedDay,
-      'currency': upperCurr,
       'amount': amtFormatted,
-      'category_id': categoryId ?? fallbackCat,
       'budget_pool_id': budgetPoolId,
-      'auto_reserve_budget': autoReserveBudget,
       'is_active': isActive,
     };
     recurringRules.add(rule);
@@ -96,7 +90,7 @@ mixin _LedgerEngineRulesProjectsMixin
     final idx = recurringRules.indexWhere((r) => r['id'] == ruleId);
     if (idx == -1) return;
     recurringRules.removeAt(idx);
-    dismissedRecurringRuleIds.remove(ruleId);
+    dismissedRecurringKeys.removeWhere((k) => k.endsWith(':$ruleId'));
     _appendOpLog(
       'RECURRING_RULE',
       '$ruleId',
@@ -111,27 +105,41 @@ mixin _LedgerEngineRulesProjectsMixin
       throw ArgumentError('Recurring rule "$ruleId" not found');
     }
     final rule = recurringRules[idx];
-    final ruleType = rule['rule_type'] as String;
-    final preferredCat =
-        ruleType == 'FX_SUBSCRIPTION' ? 'CAT_DIGITAL_SUB' : 'CAT_TELECOM';
-    final defaultCat = categories.any((c) => c['id'] == preferredCat)
-        ? preferredCat
-        : (categories.isNotEmpty ? categories.first['id'] as String? : null);
-    final preferredPool =
-        ruleType == 'FX_SUBSCRIPTION' ? 'POOL_FLEX' : 'POOL_FIXED';
-    final defaultPool = budgetPools.any((p) => p['id'] == preferredPool)
-        ? preferredPool
+    final defaultPool = budgetPools.any((p) => p['id'] == 'POOL_FIXED')
+        ? 'POOL_FIXED'
         : (budgetPools.isNotEmpty ? budgetPools.first['id'] as String? : null);
     return recordManualTransaction(
       txType: 'EXPENSE',
       txDate: txDate,
       amount: rule['amount'] as String,
       discount: '0.00',
-      categoryId: (rule['category_id'] as String?) ?? defaultCat,
       budgetPoolId: (rule['budget_pool_id'] as String?) ?? defaultPool,
       merchantOrNote: rule['title'] as String,
-      currency: (rule['currency'] as String?) ?? 'CNY',
+      recurringRuleId: ruleId,
     );
+  }
+
+  /// Returns whether [tag] is effectively active on [currentDateStr] (defaults to today).
+  bool isProjectTagEffectivelyActive(
+    Map<String, dynamic> tag, [
+    String? currentDateStr,
+  ]) {
+    if (tag['is_active'] == false) return false;
+    final today = currentDateStr ?? getLocalTodayDateStr();
+    final endDate = normalizeStrictIsoDate(
+      tag['end_date'] as String?,
+      throwOnInvalid: false,
+    );
+    return endDate == null || today.compareTo(endDate) <= 0;
+  }
+
+  /// Returns project tags that are both marked active AND not past their `end_date`.
+  List<Map<String, dynamic>> getActiveProjectTags([String? currentDateStr]) {
+    final today = currentDateStr ?? getLocalTodayDateStr();
+    return projectTags
+        .where((t) => isProjectTagEffectivelyActive(t, today))
+        .map(_cloneMap)
+        .toList();
   }
 
   Map<String, dynamic> upsertProjectTag({
@@ -154,19 +162,18 @@ mixin _LedgerEngineRulesProjectsMixin
         (targetBudget != null && targetBudget.trim().isNotEmpty)
             ? _bridge.formatCny(targetBudget.trim())
             : null;
-    final cleanStart =
-        startDate != null && startDate.trim().isNotEmpty
-            ? startDate.trim()
-            : null;
-    final cleanEnd =
-        endDate != null && endDate.trim().isNotEmpty ? endDate.trim() : null;
+    final cleanStart = startDate != null
+        ? normalizeStrictIsoDate(startDate, throwOnInvalid: true)
+        : null;
+    final cleanEnd = endDate != null
+        ? normalizeStrictIsoDate(endDate, throwOnInvalid: true)
+        : null;
 
     if (idx != -1) {
       final tag = projectTags[idx];
       tag['name'] = cleanName;
       tag['tag_type'] = tagType;
       tag['target_budget'] = formattedTarget;
-      tag.remove('linked_pool_id');
       tag['is_active'] = isActive;
       if (startDate != null) tag['start_date'] = cleanStart;
       if (endDate != null) tag['end_date'] = cleanEnd;
@@ -233,9 +240,7 @@ mixin _LedgerEngineRulesProjectsMixin
 
     for (final tag in projectTags) {
       final tagId = tag['id'] as String;
-      final endDate = tag['end_date'] as String?;
-      final effectiveActive = (tag['is_active'] != false) &&
-          (endDate == null || endDate.isEmpty || today.compareTo(endDate) <= 0);
+      final effectiveActive = isProjectTagEffectivelyActive(tag, today);
       final targetStr = tag['target_budget'] as String?;
       final targetCents = targetStr != null && targetStr.isNotEmpty
           ? _FixedMath.toCents(_bridge, targetStr)
@@ -296,28 +301,6 @@ mixin _LedgerEngineRulesProjectsMixin
     if (cupertinoAppBarVariant == 'floating' ||
         cupertinoAppBarVariant == 'classic') {
       settings['cupertino_app_bar_variant'] = cupertinoAppBarVariant!;
-    }
-    scheduleSave();
-  }
-
-  void updateFxSettings({
-    String? defaultHoldRatio,
-    String? defaultCashbackRate,
-    String? monthlyCashbackCapCny,
-  }) {
-    if (defaultHoldRatio != null && defaultHoldRatio.trim().isNotEmpty) {
-      settings['fx_default_hold_ratio'] = defaultHoldRatio.trim();
-    }
-    if (defaultCashbackRate != null && defaultCashbackRate.trim().isNotEmpty) {
-      settings['fx_default_cashback_rate'] = defaultCashbackRate.trim();
-    }
-    if (monthlyCashbackCapCny != null) {
-      final cleanCap = monthlyCashbackCapCny.trim();
-      if (cleanCap.isEmpty) {
-        settings.remove('fx_monthly_cashback_cap_cny');
-      } else {
-        settings['fx_monthly_cashback_cap_cny'] = _bridge.formatCny(cleanCap);
-      }
     }
     scheduleSave();
   }

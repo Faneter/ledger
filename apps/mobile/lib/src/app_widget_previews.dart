@@ -12,8 +12,6 @@ import 'timeline_tab.dart';
 
 Future<void> _noopAsync() async {}
 
-Future<void> _noopSettleFx(Map<String, dynamic> _) async {}
-
 void _noopVoid() {}
 
 void _noopTag(String _) {}
@@ -23,13 +21,10 @@ FlutterLedgerEngine _createSampleEngine({String uiStyle = kUiStyleMaterial}) {
   engine.settings['ui_style'] = uiStyle;
   final today = getLocalTodayDateStr();
   final ym = today.substring(0, 7);
-  engine.ensureAutoRolloverForMonth(ym);
 
-  // Add realistic current-month entries so every tab has live content.
   engine.recordManualTransaction(
     txDate: '$ym-01',
     amount: '86.00',
-    categoryId: 'CAT_TELECOM',
     budgetPoolId: 'POOL_FIXED',
     merchantOrNote: '每月固定话费（移动+电信+联通）',
   );
@@ -37,29 +32,15 @@ FlutterLedgerEngine _createSampleEngine({String uiStyle = kUiStyleMaterial}) {
     txDate: today,
     amount: '24.50',
     discount: '3.00',
-    categoryId: 'CAT_FOOD',
     budgetPoolId: 'POOL_DAILY',
     merchantOrNote: '食堂午餐 + 牛奶',
   );
-  engine.recordFromDsl(
-    '华莱士炸鸡 28 + 芬达 4 - 5',
-    txDate: today,
-  );
+  engine.recordFromDsl('华莱士炸鸡 28 + 芬达 4 - 5', txDate: today);
   engine.recordManualTransaction(
     txDate: today,
-    amount: '12.99',
-    currency: 'USD',
-    categoryId: 'CAT_FLEX',
+    amount: '95.00',
     budgetPoolId: 'POOL_FLEX',
-    merchantOrNote: 'Cloud Server 预授权 (USD)',
-  );
-  engine.recordManualTransaction(
-    txDate: today,
-    amount: '550.00',
-    categoryId: 'CAT_EXAM_CERT',
-    budgetPoolId: 'POOL_FLEX',
-    projectTagId: 'TAG_JLPT_N2',
-    merchantOrNote: 'JLPT N2 考试报名费',
+    merchantOrNote: r'Cloud Server ($12.99)',
   );
   return engine;
 }
@@ -85,27 +66,15 @@ class _PreviewThemeShell extends StatelessWidget {
   }
 }
 
-@Preview(
-  group: '完整应用',
-  name: '完整 App (Material)',
-  size: Size(412, 915),
-)
+@Preview(group: '完整应用', name: '完整 App (Material)', size: Size(412, 915))
 Widget previewAppMaterial() => GeekLedgerApp(engine: _createSampleEngine());
 
-@Preview(
-  group: '完整应用',
-  name: '完整 App (Cupertino)',
-  size: Size(412, 915),
-)
+@Preview(group: '完整应用', name: '完整 App (Cupertino)', size: Size(412, 915))
 Widget previewAppCupertino() => GeekLedgerApp(
       engine: _createSampleEngine(uiStyle: kUiStyleCupertino),
     );
 
-@Preview(
-  group: '页面预览',
-  name: '总览页 Overview',
-  size: Size(412, 915),
-)
+@Preview(group: '页面预览', name: '总览页 Overview', size: Size(412, 915))
 Widget previewOverviewTab() {
   final engine = _createSampleEngine();
   final ym = getLocalTodayDateStr().substring(0, 7);
@@ -114,7 +83,6 @@ Widget previewOverviewTab() {
       body: OverviewTab(
         engine: engine,
         selectedMonth: ym,
-        onSettleFx: _noopSettleFx,
         onPullSync: _noopAsync,
         onEngineChanged: _noopVoid,
       ),
@@ -122,11 +90,7 @@ Widget previewOverviewTab() {
   );
 }
 
-@Preview(
-  group: '页面预览',
-  name: '明细与周期页 Timeline',
-  size: Size(412, 915),
-)
+@Preview(group: '页面预览', name: '明细与周期页 Timeline', size: Size(412, 915))
 Widget previewTimelineTab() {
   final engine = _createSampleEngine();
   final ym = getLocalTodayDateStr().substring(0, 7);
@@ -135,7 +99,6 @@ Widget previewTimelineTab() {
       body: TimelineAndRecurringTab(
         engine: engine,
         selectedMonth: ym,
-        onSettleFx: _noopSettleFx,
         onPullSync: _noopAsync,
         onEngineChanged: _noopVoid,
       ),
@@ -143,11 +106,7 @@ Widget previewTimelineTab() {
   );
 }
 
-@Preview(
-  group: '页面预览',
-  name: '预算与项目页 Budgets',
-  size: Size(412, 915),
-)
+@Preview(group: '页面预览', name: '预算与项目页 Budgets', size: Size(412, 915))
 Widget previewBudgetsTab() {
   final engine = _createSampleEngine();
   final ym = getLocalTodayDateStr().substring(0, 7);
@@ -164,11 +123,7 @@ Widget previewBudgetsTab() {
   );
 }
 
-@Preview(
-  group: '页面预览',
-  name: '设置页 Settings',
-  size: Size(412, 915),
-)
+@Preview(group: '页面预览', name: '设置页 Settings', size: Size(412, 915))
 Widget previewSettingsPage() {
   final engine = _createSampleEngine();
   return _PreviewThemeShell(
@@ -180,11 +135,7 @@ Widget previewSettingsPage() {
   );
 }
 
-@Preview(
-  group: '核心弹窗',
-  name: '单笔表单记账',
-  size: Size(412, 760),
-)
+@Preview(group: '核心弹窗', name: '单笔表单记账', size: Size(412, 760))
 Widget previewQuickRecordSheet() {
   final engine = _createSampleEngine();
   return _PreviewThemeShell(

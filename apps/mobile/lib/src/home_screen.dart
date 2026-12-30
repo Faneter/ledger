@@ -116,7 +116,6 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
   void initState() {
     super.initState();
     _selectedMonth = _resolveInitialMonth(widget.engine);
-    widget.engine.ensureAutoRolloverForMonth(_selectedMonth);
     _engineNotifier = EngineChangeNotifier(widget.engine);
     _shellListenable = Listenable.merge(<Listenable>[_engineNotifier, _composer]);
   }
@@ -241,51 +240,9 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     );
   }
 
-  Future<void> _showSettleFxDialog(Map<String, dynamic> tx) async {
-    final engine = widget.engine;
-    final h = tx['header'] as Map<String, dynamic>;
-    final result = await showMorphDialog<Map<String, String>>(
-      context: context,
-      builder: (ctx) => SettleFxDialog(
-        merchantOrNote: (h['merchant_or_note'] as String?) ?? '',
-        originalCurrency: (h['original_currency'] as String?) ?? 'USD',
-        originalAmount: (h['original_amount'] as String?) ?? '',
-        holdAmountCny: (h['total_gross'] as String?) ?? '0.00',
-        initialSettledAmount: (h['total_gross'] as String?) ?? '',
-        initialCashbackRate: (h['fx_cashback_rate'] as String?) ??
-            (engine.settings['fx_default_cashback_rate'] ?? '0.0100'),
-      ),
-    );
-    if (result == null || !mounted) return;
-    final settledAmt = result['settledAmountCny'];
-    if (settledAmt == null || settledAmt.isEmpty) return;
-
-    try {
-      final updated = engine.settleMastercardTransaction(
-        h['id'] as String,
-        settledAmt,
-        cashbackRate: result['cashbackRate'],
-      );
-      final uh = updated['header'] as Map<String, dynamic>;
-      _refresh();
-      if (mounted) {
-        showLedgerSnackBar(
-          _toastContext,
-          '外币清算完成 · 实付净额 ¥${uh['total_net']}',
-          tone: MorphToastTone.success,
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        showLedgerSnackBar(_toastContext, '清算失败: $e', isError: true);
-      }
-    }
-  }
-
   Future<void> _pullSync() async {
     final engine = widget.engine;
     final res = await engine.syncWithServer();
-    engine.ensureAutoRolloverForMonth(_selectedMonth);
     _refresh();
     if (!mounted) return;
     if (res['success'] == true) {
@@ -327,7 +284,6 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
       )
           ? _selectedMonth
           : _resolveInitialMonth(engine);
-      engine.ensureAutoRolloverForMonth(_selectedMonth);
       _refresh();
     }
   }
@@ -363,7 +319,6 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
     );
     if (chosen != null && mounted) {
       final ym = chosen.formatIso();
-      engine.ensureAutoRolloverForMonth(ym);
       setState(() {
         _selectedMonth = ym;
       });
@@ -384,7 +339,6 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
             return OverviewTab(
               engine: engine,
               selectedMonth: _selectedMonth,
-              onSettleFx: _showSettleFxDialog,
               onPullSync: _pullSync,
               onEngineChanged: _noopEngineChanged,
               scrollController: _overviewScrollCtrl,
@@ -393,7 +347,6 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
             return TimelineAndRecurringTab(
               engine: engine,
               selectedMonth: _selectedMonth,
-              onSettleFx: _showSettleFxDialog,
               onPullSync: _pullSync,
               onEngineChanged: _noopEngineChanged,
               externalProjectFilter: _projectFilterTagId,
@@ -425,8 +378,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen> {
       child: _buildTabBody(engine),
       builder: (context, tabBody) {
         final pendingOverviewCount =
-            engine.getPendingFxTransactions().length +
-                engine.getPendingRecurringRules(_selectedMonth).length;
+            engine.getPendingRecurringRules(_selectedMonth).length;
         return AdaptiveMorphNavScaffold(
           extendBodyBehindAppBar: true,
           bottomAccessory: FormulaComposerBar(

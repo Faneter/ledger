@@ -25,7 +25,6 @@ class TransactionCard extends StatelessWidget {
     required this.onToggleExpand,
     required this.onDelete,
     required this.onEdit,
-    required this.onSettleFx,
     required this.onRebindItem,
     this.highlightKeyword = '',
   });
@@ -36,7 +35,6 @@ class TransactionCard extends StatelessWidget {
   final VoidCallback onToggleExpand;
   final VoidCallback onDelete;
   final VoidCallback onEdit;
-  final VoidCallback onSettleFx;
   final Future<void> Function(int index, Map<String, dynamic> item) onRebindItem;
   final String highlightKeyword;
 
@@ -48,7 +46,6 @@ class TransactionCard extends StatelessWidget {
     final h = tx['header'] as Map<String, dynamic>;
     final txId = h['id'] as String;
     final items = (tx['items'] as List<dynamic>).cast<Map<String, dynamic>>();
-    final isPendingFx = h['settlement_status'] == 'PENDING_HOLD';
     final isIncome = h['tx_type'] == 'INCOME';
     final totalDiscountCents = headerTotalDiscountCents(h);
     final hasDiscount = !isIncome && totalDiscountCents > 0;
@@ -126,19 +123,6 @@ class TransactionCard extends StatelessWidget {
                                   fontSize: 15,
                                 ),
                               ),
-                              if (isPendingFx) ...<Widget>[
-                                const SizedBox(height: 3),
-                                Text(
-                                  '待清算 (冻结 ¥${h['hold_amount_cny']})',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .bodySmall
-                                      ?.copyWith(
-                                        color: cs.onSurfaceVariant,
-                                        fontFeatures: _tabularFigures,
-                                      ),
-                                ),
-                              ],
                             ],
                           ),
                         ),
@@ -197,12 +181,6 @@ class TransactionCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (isPendingFx)
-                          IconButton(
-                            tooltip: '外币清算',
-                            icon: const Icon(Icons.currency_exchange, size: 20),
-                            onPressed: onSettleFx,
-                          ),
                       ],
                     ),
                   ),

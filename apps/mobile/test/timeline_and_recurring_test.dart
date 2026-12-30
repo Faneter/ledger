@@ -23,6 +23,11 @@ void main() {
     final day2 =
         DateTime(todayDt.year, todayDt.month, todayDt.day).subtract(const Duration(days: 1));
 
+    engine.upsertProjectTag(
+      id: 'TAG_JLPT_TEST',
+      name: 'JLPT_N2考试专项',
+      targetBudget: '1000.00',
+    );
     engine.recordFromDsl('N2报名费 550 #JLPT_N2考试专项', txDate: formatYmd(day1));
     engine.recordFromDsl('牛奶 28 + 排针 15 = 35', txDate: formatYmd(day2));
 
@@ -82,7 +87,7 @@ void main() {
     expect(find.textContaining('专项预算总览'), findsOneWidget);
     expect(find.text('#JLPT_N2考试专项'), findsOneWidget);
 
-    final filterBtn = find.text('查流水').first;
+    final filterBtn = find.text('查流水').last;
     await tester.ensureVisible(filterBtn);
     await tester.tap(filterBtn);
     await tester.pumpAndSettle();
@@ -254,8 +259,9 @@ void main() {
           (t['header'] as Map<String, dynamic>)['merchant_or_note'] == '洗衣服',
     );
     final eh = edited['header'] as Map<String, dynamic>;
-    expect(eh['platform_discount'], '0.00');
-    expect(eh['payment_discount'], '0.50');
+    expect(eh['discount'], '0.50');
+    expect(eh.containsKey('platform_discount'), isFalse);
+    expect(eh.containsKey('payment_discount'), isFalse);
     expect(eh['total_net'], '2.50');
     expect(find.text('省 ¥0.50'), findsOneWidget);
     await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));

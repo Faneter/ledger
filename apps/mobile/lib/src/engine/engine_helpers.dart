@@ -134,40 +134,4 @@ class _FixedMath {
     BigInt denominator,
   ) =>
       divRoundHalfUp(value * numerator, denominator);
-
-  /// Parses an arbitrary non-exponential decimal string into `(scaledInt, scale)`.
-  static ({BigInt coeff, int scale}) _parseDecimalParts(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) {
-      return (coeff: BigInt.zero, scale: 0);
-    }
-    final neg = trimmed.startsWith('-');
-    final body =
-        (neg || trimmed.startsWith('+')) ? trimmed.substring(1) : trimmed;
-    final dotIdx = body.indexOf('.');
-    if (dotIdx == -1) {
-      final v = BigInt.parse(body.isEmpty ? '0' : body);
-      return (coeff: neg ? -v : v, scale: 0);
-    }
-    final intPart = body.substring(0, dotIdx);
-    final fracPart = body.substring(dotIdx + 1);
-    final combined = '${intPart.isEmpty ? '0' : intPart}$fracPart';
-    final v = BigInt.parse(combined);
-    return (coeff: neg ? -v : v, scale: fracPart.length);
-  }
-
-  /// Multiplies two arbitrary decimal strings and rounds HALF_UP to 2 decimals.
-  static String mulToCny(RustCoreBridge bridge, String a, String b) {
-    final pa = _parseDecimalParts(a);
-    final pb = _parseDecimalParts(b);
-    final prod = pa.coeff * pb.coeff;
-    final totalScale = pa.scale + pb.scale;
-    if (totalScale <= 2) {
-      final factor = BigInt.from(10).pow(2 - totalScale);
-      return bridge.formatCny(fromCents(prod * factor));
-    }
-    final divisor = BigInt.from(10).pow(totalScale - 2);
-    final cents = divRoundHalfUp(prod, divisor);
-    return bridge.formatCny(fromCents(cents));
-  }
 }

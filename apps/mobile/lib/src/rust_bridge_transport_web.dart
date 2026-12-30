@@ -55,8 +55,6 @@ class RustCoreTransport {
           mode: (payload['mode'] as String?) ?? 'PROPORTIONAL',
           manualNets: payload['manualNets'] as List<dynamic>?,
         );
-      case 'process_mastercard_fx_lifecycle':
-        return _processMastercardFxLifecycle(payload);
       case 'hlc_parse':
         return _hlcParse((payload['hlc'] as String?) ?? '');
       case 'hlc_compare':
@@ -178,16 +176,12 @@ class RustCoreTransport {
       throw RustCoreException('Empty DSL input', 'parse_quick_input_dsl');
     }
 
-    final categories = (context?['categories'] as List<dynamic>? ?? const [])
-        .map((e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>))
-        .toList();
     final projectTags = (context?['projectTags'] as List<dynamic>? ?? const [])
         .map((e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>))
         .toList();
     final budgetPools = (context?['budgetPools'] as List<dynamic>? ?? const [])
         .map((e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>))
         .toList();
-    final fxConfig = context?['fxConfig'] as Map<dynamic, dynamic>?;
 
     final isIncome = trimmed.startsWith('+') &&
         !RegExp(r'^\+\s*\d').hasMatch(trimmed);
@@ -208,23 +202,6 @@ class RustCoreTransport {
         }
       }
       body = body.replaceRange(tagMatch.start, tagMatch.end, ' ').trim();
-    }
-
-    // Detect foreign currency (e.g. USD 12.99 or $12.99)
-    var currency = 'CNY';
-    var exchangeRate = '1.000000';
-    var settlementStatus = 'SETTLED';
-    var holdCny = '0.00';
-    String? fxCashbackRate;
-    final currMatch =
-        RegExp(r'\b(USD|EUR|JPY|GBP|HKD)\b', caseSensitive: false)
-            .firstMatch(body);
-    if (currMatch != null) {
-      currency = currMatch.group(1)!.toUpperCase();
-      body = body.replaceRange(currMatch.start, currMatch.end, ' ').trim();
-    } else if (body.contains(r'$')) {
-      currency = 'USD';
-      body = body.replaceAll(r'$', ' ').trim();
     }
 
     // Extract trailing discount "- 5" or "-5.50"
@@ -256,14 +233,10 @@ class RustCoreTransport {
           ? part.substring(0, numMatch.start).trim()
           : part.trim();
       if (name.isEmpty) name = '未命名项目';
-      final cat = _matchCategory(name, categories);
-      final catId = cat?['id'] as String? ??
-          (categories.isNotEmpty ? categories.first['id'] as String? : null);
-      final poolId = cat?['default_pool_id'] as String? ??
-          (budgetPools.isNotEmpty ? budgetPools.first['id'] as String? : null);
+      final pool = _matchBudgetPool(name, budgetPools);
+      final poolId = pool?['id'] as String? ?? 'POOL_DAILY';
       parsedItems.add(<String, dynamic>{
         'item_name': name,
-        'category_id': catId,
         'budget_pool_id': poolId,
         'project_tag_id': projectTagId,
         'item_gross': _formatCents(grossCents),
@@ -279,42 +252,14 @@ class RustCoreTransport {
       grossSum += _toCents(it['item_gross']);
     }
     if (discountCents > grossSum) discountCents = grossSum;
-    var netSum = grossSum - discountCents;
-    String? origAmount;
+    final netSum = grossSum - discountCents;
 
-    if (!isIncome && currency != 'CNY') {
-      origAmount = _formatCents(grossSum);
-      final holdRatio = _toDouble(fxConfig?['defaultHoldRatio'], 1.02);
-      final cashbackRate = _toDouble(fxConfig?['defaultCashbackRate'], 0.01);
-      final fxRes = _processMastercardFxLifecycle(<String, dynamic>{
-        'foreignAmount': origAmount,
-        'holdAmountCny': _formatCents(
-          BigInt.from((_toDouble(origAmount) * _rateFor(currency) * holdRatio * 100).round()),
-        ),
-        'holdRatio': holdRatio.toString(),
-        'cashbackRate': cashbackRate.toString(),
-      });
-      grossSum = _toCents(fxRes['total_gross']);
-      discountCents = _toCents(fxRes['payment_discount']);
-      netSum = _toCents(fxRes['total_net']);
-      exchangeRate = fxRes['exchange_rate'] as String;
-      settlementStatus = fxRes['status'] as String;
-      holdCny = fxRes['hold_amount_cny'] as String;
-      fxCashbackRate = _roundRateStr(cashbackRate) == '0'
-          ? '0.0000'
-          : cashbackRate.toStringAsFixed(4);
-      if (parsedItems.isNotEmpty) {
-        parsedItems.first['item_gross'] = _formatCents(grossSum);
-        parsedItems.first['allocated_discount'] = _formatCents(discountCents);
-        parsedItems.first['item_net'] = _formatCents(netSum);
-      }
-    } else if (parsedItems.length > 1) {
+    if (parsedItems.length > 1) {
       final allocated = _allocateSplitDiscounts(
         items: parsedItems
             .map((it) => <String, dynamic>{
                   'name': it['item_name'],
                   'gross': it['item_gross'],
-                  'category_id': it['category_id'],
                   'budget_pool_id': it['budget_pool_id'],
                   'project_tag_id': it['project_tag_id'],
                   'is_primary': it['is_primary_item'],
@@ -339,36 +284,32 @@ class RustCoreTransport {
       'tx_type': isIncome ? 'INCOME' : 'EXPENSE',
       'allocation_mode': allocationMode,
       'total_gross': _formatCents(grossSum),
-      'payment_discount': _formatCents(discountCents),
-      'platform_discount': '0.00',
+      'discount': _formatCents(discountCents),
       'total_net': _formatCents(netSum),
-      'original_currency': currency,
-      'original_amount': origAmount,
-      'exchange_rate': exchangeRate,
-      'settlement_status': settlementStatus,
-      'hold_amount_cny': holdCny,
-      'fx_cashback_rate': fxCashbackRate,
       'raw_input_text': rawText,
       'merchant_or_note': parsedItems.map((e) => e['item_name']).join(' + '),
       'items': parsedItems,
     };
   }
 
-  static Map<String, dynamic>? _matchCategory(
+  static Map<String, dynamic>? _matchBudgetPool(
     String itemName,
-    List<Map<String, dynamic>> categories,
+    List<Map<String, dynamic>> budgetPools,
   ) {
     final lower = itemName.toLowerCase();
-    for (final cat in categories) {
-      final kw = (cat['keywords'] as String?) ?? '';
+    for (final pool in budgetPools) {
+      final kw = (pool['keywords'] as String?) ?? '';
       for (final token in kw.split(',')) {
         final t = token.trim().toLowerCase();
         if (t.isNotEmpty && lower.contains(t)) {
-          return cat;
+          return pool;
         }
       }
     }
-    return categories.isNotEmpty ? categories.first : null;
+    for (final pool in budgetPools) {
+      if (pool['id'] == 'POOL_DAILY') return pool;
+    }
+    return budgetPools.isNotEmpty ? budgetPools.first : null;
   }
 
   // --------------------------------------------------------------------------
@@ -447,66 +388,9 @@ class RustCoreTransport {
     }
     return <String, dynamic>{
       'total_gross': _formatCents(totalGross),
-      'payment_discount': _formatCents(totalDisc),
+      'discount': _formatCents(totalDisc),
       'total_net': _formatCents(totalNet),
       'items': allocated,
-    };
-  }
-
-  // --------------------------------------------------------------------------
-  // Mastercard FX Lifecycle
-  // --------------------------------------------------------------------------
-
-  static double _rateFor(String currency) {
-    switch (currency.toUpperCase()) {
-      case 'USD':
-        return 7.2;
-      case 'EUR':
-        return 7.8;
-      case 'JPY':
-        return 0.048;
-      case 'GBP':
-        return 9.1;
-      case 'HKD':
-        return 0.92;
-      default:
-        return 1.0;
-    }
-  }
-
-  static Map<String, dynamic> _processMastercardFxLifecycle(
-    Map<String, dynamic> payload,
-  ) {
-    final foreignAmt = _toDouble(payload['foreignAmount']);
-    final holdCents = _toCents(payload['holdAmountCny']);
-    final settledRaw = payload['settledAmountCny'];
-    final isSettled = settledRaw != null && settledRaw.toString().trim().isNotEmpty;
-    final grossCents = isSettled ? _toCents(settledRaw) : holdCents;
-
-    final rate = _toDouble(payload['cashbackRate'], 0.01);
-    var cashbackCents = isSettled
-        ? BigInt.from((grossCents.toDouble() * rate).round())
-        : BigInt.zero;
-    final capRaw = payload['monthlyRemainingCapCny'];
-    if (capRaw != null) {
-      final capCents = _toCents(capRaw);
-      if (cashbackCents > capCents) {
-        cashbackCents = capCents.isNegative ? BigInt.zero : capCents;
-      }
-    }
-    final netCents = grossCents - cashbackCents;
-    final exRate =
-        foreignAmt > 0 ? (grossCents.toDouble() / 100.0) / foreignAmt : 7.2;
-    final status = isSettled ? 'SETTLED' : 'PENDING_SETTLEMENT';
-    return <String, dynamic>{
-      'total_gross': _formatCents(grossCents),
-      'payment_discount': _formatCents(cashbackCents),
-      'total_net': _formatCents(netCents),
-      'exchange_rate': exRate.toStringAsFixed(6),
-      'status': status,
-      'settlement_status': status,
-      'hold_amount_cny': isSettled ? '0.00' : _formatCents(holdCents),
-      'cashback_cny': _formatCents(cashbackCents),
     };
   }
 

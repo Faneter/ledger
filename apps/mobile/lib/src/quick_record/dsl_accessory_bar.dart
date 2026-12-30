@@ -13,14 +13,12 @@ class DslAccessoryBar extends StatelessWidget {
     super.key,
     required this.engine,
     required this.showTagBar,
-    this.showFxFreeze = false,
     required this.onToggleTagBar,
     required this.onInsertToken,
   });
 
   final FlutterLedgerEngine engine;
   final bool showTagBar;
-  final bool showFxFreeze;
   final VoidCallback onToggleTagBar;
   final ValueChanged<String> onInsertToken;
 
@@ -30,11 +28,10 @@ class DslAccessoryBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final activeTags =
-        engine.projectTags.where((t) => t['is_active'] != false).toList();
-    final opGap = showFxFreeze ? 4.0 : 6.0;
-    final dividerPad = showFxFreeze ? 6.0 : 8.0;
-    final actionHPad = showFxFreeze ? 8.0 : 10.0;
+    final activeTags = engine.getActiveProjectTags();
+    const opGap = 6.0;
+    const dividerPad = 8.0;
+    const actionHPad = 10.0;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -124,10 +121,6 @@ class DslAccessoryBar extends StatelessWidget {
               Expanded(child: _symbolKey(context, '*', () => onInsertToken('*'))),
               SizedBox(width: opGap),
               Expanded(child: _symbolKey(context, '=', () => onInsertToken('='))),
-              SizedBox(width: opGap),
-              Expanded(
-                child: _symbolKey(context, '\$', () => onInsertToken('\$')),
-              ),
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: dividerPad),
                 child: SizedBox(
@@ -138,15 +131,6 @@ class DslAccessoryBar extends StatelessWidget {
                   ),
                 ),
               ),
-              if (showFxFreeze) ...<Widget>[
-                _actionKey(
-                  context,
-                  label: '冻结',
-                  horizontalPadding: actionHPad,
-                  onTap: () => onInsertToken('冻结'),
-                ),
-                SizedBox(width: opGap),
-              ],
               _actionKey(
                 context,
                 label: '#标签',

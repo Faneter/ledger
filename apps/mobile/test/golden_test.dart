@@ -27,8 +27,6 @@ void checkEq(Object? actual, Object? expected, String label) {
   }
 }
 
-/// Exact arbitrary decimal string division `a / b` scaled to 10^28 integer digits
-/// so Rust `round_rate` / `format_rate` can round the ratio directly.
 String _divDecimalString28(String aStr, String bStr) {
   ({BigInt coeff, int scale}) parseParts(String raw) {
     final t = raw.trim();
@@ -60,91 +58,20 @@ String _divDecimalString28(String aStr, String bStr) {
   return '${neg ? '-' : ''}$intPart.$fracPart';
 }
 
-void assertTxMatches(
-  Map<String, dynamic> actual,
-  Map<String, dynamic> expected,
-  Map<String, String> txRefToId,
-  String label,
-) {
-  final ah = actual['header'] as Map<String, dynamic>;
-  final eh = expected['header'] as Map<String, dynamic>;
-  for (final entry in eh.entries) {
-    if (entry.key == 'tx_ref') {
-      final ref = entry.value as String;
-      if (txRefToId.containsKey(ref)) {
-        checkEq(ah['id'], txRefToId[ref], '$label.header.id($ref)');
-      }
-      continue;
-    }
-    checkEq(ah[entry.key], entry.value, '$label.header.${entry.key}');
-  }
-
-  final aItems = (actual['items'] as List<dynamic>).cast<Map<String, dynamic>>();
-  final eItems = (expected['items'] as List<dynamic>).cast<Map<String, dynamic>>();
-  checkEq(aItems.length, eItems.length, '$label.items.length');
-  for (var i = 0; i < eItems.length; i++) {
-    final ai = aItems[i];
-    final ei = eItems[i];
-    for (final entry in ei.entries) {
-      checkEq(ai[entry.key], entry.value, '$label.items[$i].${entry.key}');
-    }
-  }
-}
-
-void assertPoolsMatch(
-  List<Map<String, dynamic>> actual,
-  List<dynamic> expected,
-  String label,
-) {
-  checkEq(actual.length, expected.length, '$label.length');
-  for (var i = 0; i < expected.length; i++) {
-    final ep = expected[i] as Map<String, dynamic>;
-    final ap = actual.firstWhere(
-      (p) => p['pool_id'] == ep['pool_id'],
-      orElse: () => <String, dynamic>{},
-    );
-    for (final entry in ep.entries) {
-      checkEq(ap[entry.key], entry.value, '$label[${ep['pool_id']}].${entry.key}');
-    }
-  }
-}
-
-void assertBudgetDashboardMatches(
-  Map<String, dynamic> actual,
-  Map<String, dynamic> expected,
-  String label,
-) {
-  assertPoolsMatch(
-    (actual['pools'] as List<dynamic>).cast<Map<String, dynamic>>(),
-    expected['pools'] as List<dynamic>,
-    '$label.pools',
-  );
-  for (final key in <String>[
-    'dailyPoolRemainingPerDay',
-    'totalMonthlyBudget',
-    'totalMonthlySpent',
-    'totalMonthlySaved',
-  ]) {
-    if (expected.containsKey(key)) {
-      checkEq(actual[key], expected[key], '$label.$key');
-    }
-  }
-}
-
 void main() {
   final goldenFile = File('docs/golden_test_cases.json');
   if (!goldenFile.existsSync()) {
-    stderr.writeln('Cannot find docs/golden_test_cases.json from ${Directory.current.path}');
+    stderr.writeln(
+      'Cannot find docs/golden_test_cases.json from ${Directory.current.path}',
+    );
     exitCode = 1;
     return;
   }
 
-  final golden = jsonDecode(goldenFile.readAsStringSync()) as Map<String, dynamic>;
+  final golden =
+      jsonDecode(goldenFile.readAsStringSync()) as Map<String, dynamic>;
   final meta = golden['meta'] as Map<String, dynamic>;
   final suites = golden['suites'] as Map<String, dynamic>;
-  final seedCategories = (meta['seed_categories'] as List<dynamic>)
-      .map((e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>))
-      .toList();
   final seedTags = (meta['seed_project_tags'] as List<dynamic>)
       .map((e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>))
       .toList();
@@ -188,7 +115,6 @@ void main() {
         );
         break;
       case 'generateVoucherTitle':
-        // Voucher wallet feature removed; skip legacy golden case without failing.
         break;
       default:
         check(false, 'Unknown money helper fn: $fnName');
@@ -212,21 +138,18 @@ void main() {
     final c = rawCase as Map<String, dynamic>;
     final id = c['id'] as String;
     final input = c['input'] as Map<String, dynamic>;
-    final fxCfg = input['fxConfig'] != null
-        ? Map<String, dynamic>.from(input['fxConfig'] as Map<dynamic, dynamic>)
-        : null;
     final got = bridge.parseQuickInputDsl(
       input['rawText'] as String,
-      categories: seedCategories,
       projectTags: seedTags,
       budgetPools: seedPools,
-      fxConfig: fxCfg,
     );
     final exp = c['expected'] as Map<String, dynamic>;
     for (final entry in exp.entries) {
       if (entry.key == 'items') {
-        final gotItems = (got['items'] as List<dynamic>).cast<Map<String, dynamic>>();
-        final expItems = (entry.value as List<dynamic>).cast<Map<String, dynamic>>();
+        final gotItems =
+            (got['items'] as List<dynamic>).cast<Map<String, dynamic>>();
+        final expItems =
+            (entry.value as List<dynamic>).cast<Map<String, dynamic>>();
         checkEq(gotItems.length, expItems.length, 'dsl:$id.items.len');
         for (var i = 0; i < expItems.length; i++) {
           for (final kv in expItems[i].entries) {
@@ -265,282 +188,134 @@ void main() {
     }
   }
 
-  // Suite 6: mastercard_fx_lifecycle
-  for (final rawCase in suites['mastercard_fx_lifecycle'] as List<dynamic>) {
-    final c = rawCase as Map<String, dynamic>;
-    final id = c['id'] as String;
-    final input = c['input'] as Map<String, dynamic>;
-    final exp = c['expected'] as Map<String, dynamic>;
-    final got = bridge.processMastercardFxLifecycle(
-      foreignAmount: input['foreignAmount'] as Object,
-      holdAmountCny: input['holdAmountCny'] as Object,
-      settledAmountCny: input['settledAmountCny'] as Object?,
-      holdRatio: input['holdRatio'] as Object?,
-      cashbackRate: input['cashbackRate'] as Object?,
-      monthlyRemainingCapCny: input['monthlyRemainingCapCny'] as Object?,
-    );
-    for (final kv in exp.entries) {
-      checkEq(got[kv.key], kv.value, 'fx:$id.${kv.key}');
-    }
-  }
-
-  // Suite 7: end_to_end_ledger_scenarios (Scenarios A through E)
-  final scenarios =
-      suites['end_to_end_ledger_scenarios'] as List<dynamic>;
-  final sMap = <String, Map<String, dynamic>>{
-    for (final s in scenarios) (s as Map<String, dynamic>)['id'] as String: s,
-  };
-
-  // Scenario A: Phase 1 (normal) & Phase 2 (overspend clamping)
+  // End-to-end v2 Scenario 1: Split discount conservation & edit rescale
   {
-    final sa = sMap['scenario_a_routine_expense_income_and_daily_summary']!;
-    final evalDate = sa['evaluation_date'] as String;
-    final expP1 = sa['expected_phase_1_normal'] as Map<String, dynamic>;
-    final engine1 = FlutterLedgerEngine(bridge: bridge, seedDemoData: true);
-    for (final rawAct in sa['actions_phase_1_normal'] as List<dynamic>) {
-      final act = rawAct as Map<String, dynamic>;
-      if (act['type'] == 'recordFromDsl') {
-        engine1.recordFromDsl(
-          act['rawText'] as String,
-          txDate: act['txDate'] as String?,
-        );
-      } else {
-        final p = act['params'] as Map<String, dynamic>;
-        engine1.recordManualTransaction(
-          txType: p['tx_type'] as String,
-          txDate: p['tx_date'] as String?,
-          amount: p['amount'] as String,
-          merchantOrNote: p['merchant_or_note'] as String,
-        );
-      }
-    }
-    assertBudgetDashboardMatches(
-      engine1.getMonthlyBudgetDashboard('2026-11', evalDate),
-      expP1['monthly_budget_status'] as Map<String, dynamic>,
-      'scenario_a.phase1.dashboard',
-    );
-    checkEq(
-      engine1.getDailyBudgetSummary('2026-11', evalDate),
-      expP1['client_daily_budget_summary'],
-      'scenario_a.phase1.daily_summary',
-    );
-
-    final expP2 = sa['expected_phase_2_with_overspend'] as Map<String, dynamic>;
-    final engine2 = FlutterLedgerEngine(bridge: bridge, seedDemoData: true);
-    final txIds2 = <Map<String, dynamic>>[];
-    for (final rawAct in sa['actions_phase_2_with_overspend'] as List<dynamic>) {
-      final act = rawAct as Map<String, dynamic>;
-      if (act['type'] == 'recordFromDsl') {
-        txIds2.add(
-          engine2.recordFromDsl(
-            act['rawText'] as String,
-            txDate: act['txDate'] as String?,
-          ),
-        );
-      } else {
-        final p = act['params'] as Map<String, dynamic>;
-        txIds2.add(
-          engine2.recordManualTransaction(
-            txType: p['tx_type'] as String,
-            txDate: p['tx_date'] as String?,
-            amount: p['amount'] as String,
-            discount: (p['discount'] as String?) ?? '0.00',
-            categoryId: p['category_id'] as String?,
-            budgetPoolId: p['budget_pool_id'] as String?,
-            merchantOrNote: p['merchant_or_note'] as String,
-          ),
-        );
-      }
-    }
-    final expTxs2 = expP2['transactions'] as List<dynamic>;
-    final refs2 = <String, String>{
-      'TX_1': (txIds2[0]['header'] as Map<String, dynamic>)['id'] as String,
-      'TX_2': (txIds2[1]['header'] as Map<String, dynamic>)['id'] as String,
-      'TX_3': (txIds2[2]['header'] as Map<String, dynamic>)['id'] as String,
-    };
-    for (var i = 0; i < expTxs2.length; i++) {
-      assertTxMatches(
-        txIds2[i],
-        expTxs2[i] as Map<String, dynamic>,
-        refs2,
-        'scenario_a.phase2.tx[$i]',
-      );
-    }
-    assertBudgetDashboardMatches(
-      engine2.getMonthlyBudgetDashboard('2026-11', evalDate),
-      expP2['monthly_budget_status'] as Map<String, dynamic>,
-      'scenario_a.phase2.dashboard',
-    );
-    checkEq(
-      engine2.getDailyBudgetSummary('2026-11', evalDate),
-      expP2['client_daily_budget_summary'],
-      'scenario_a.phase2.daily_summary',
-    );
-  }
-
-  // Scenario B: cross-pool split + tail diff + item edit rescale
-  {
-    final sb = sMap['scenario_b_cross_pool_split_tail_diff_and_item_edit']!;
-    final actions = sb['actions'] as List<dynamic>;
-    final exp = sb['expected'] as Map<String, dynamic>;
     final engine = FlutterLedgerEngine(bridge: bridge, seedDemoData: true);
+    final tx = engine.recordFromDsl(
+      '牛奶 28 #饮食 + 晾衣架 12 #日用 + 排针 15 #电子 = 50',
+      txDate: '2026-11-15',
+    );
+    final h = tx['header'] as Map<String, dynamic>;
+    checkEq(h['total_gross'], '55.00', 'v2.split.total_gross');
+    checkEq(h['discount'], '5.00', 'v2.split.discount');
+    checkEq(h['total_net'], '50.00', 'v2.split.total_net');
+    checkEq(h.containsKey('platform_discount'), false, 'v2.split.no_platform_discount');
+    checkEq(h.containsKey('payment_discount'), false, 'v2.split.no_payment_discount');
+    checkEq(h.containsKey('original_currency'), false, 'v2.split.no_fx_currency');
+    final nets = (tx['items'] as List<dynamic>)
+        .map((i) => (i as Map<String, dynamic>)['item_net'])
+        .toList();
+    checkEq(nets, <String>['25.45', '10.91', '13.64'], 'v2.split.item_nets');
 
-    final a1 = actions[0] as Map<String, dynamic>;
-    final tx1 = engine.recordFromDsl(
-      a1['rawText'] as String,
-      txDate: a1['txDate'] as String?,
+    final updated = engine.updateTransaction(
+      h['id'] as String,
+      <String, dynamic>{'discount': '10.00'},
     );
-    final refs = <String, String>{
-      'TX_1': (tx1['header'] as Map<String, dynamic>)['id'] as String,
-    };
-    assertTxMatches(tx1, exp['after_step_1_tx'] as Map<String, dynamic>, refs, 'scenario_b.step1.tx');
-    assertBudgetDashboardMatches(
-      engine.getMonthlyBudgetDashboard('2026-11', '2026-11-15'),
-      exp['after_step_1_budget_status'] as Map<String, dynamic>,
-      'scenario_b.step1.dashboard',
+    final uh = updated['header'] as Map<String, dynamic>;
+    checkEq(uh['discount'], '10.00', 'v2.split_edit.discount');
+    checkEq(uh['total_net'], '45.00', 'v2.split_edit.total_net');
+    final sumAfter = bridge.sumCny(
+      (updated['items'] as List<dynamic>)
+          .map((i) => (i as Map<String, dynamic>)['item_net'] as Object)
+          .toList(),
     );
-
-    final a2 = actions[1] as Map<String, dynamic>;
-    final tx1Updated = engine.updateTransaction(
-      refs[a2['target_tx_ref'] as String]!,
-      Map<String, dynamic>.from(a2['patch'] as Map<dynamic, dynamic>),
-    );
-    assertTxMatches(
-      tx1Updated,
-      exp['after_step_2_tx'] as Map<String, dynamic>,
-      refs,
-      'scenario_b.step2.tx',
-    );
-    assertBudgetDashboardMatches(
-      engine.getMonthlyBudgetDashboard('2026-11', '2026-11-15'),
-      exp['after_step_2_budget_status'] as Map<String, dynamic>,
-      'scenario_b.step2.dashboard',
-    );
+    checkEq(sumAfter, '45.00', 'v2.split_edit.items_sum');
   }
 
-  // Scenario D: Mastercard FX pre-auth hold & settlement (1% vs 0% cashback)
+  // End-to-end v2 Scenario 2: Dynamic month-chain rollover, backdated edit, RESET/ACCUMULATE & project exemption
   {
-    final sd = sMap['scenario_d_mastercard_fx_hold_and_settlement']!;
-    final actions = sd['actions'] as List<dynamic>;
-    final exp = sd['expected'] as Map<String, dynamic>;
-    final engine = FlutterLedgerEngine(bridge: bridge, seedDemoData: true);
-    final refs = <String, String>{};
-
-    final a1 = actions[0] as Map<String, dynamic>;
-    final tx1 = engine.recordFromDsl(
-      a1['rawText'] as String,
-      txDate: a1['txDate'] as String?,
-    );
-    refs['TX_1'] = (tx1['header'] as Map<String, dynamic>)['id'] as String;
-    assertTxMatches(tx1, exp['step_1_hold_tx'] as Map<String, dynamic>, refs, 'scenario_d.step1.tx');
-
-    final a2p = (actions[1] as Map<String, dynamic>)['params'] as Map<String, dynamic>;
-    final tx2 = engine.recordManualTransaction(
-      txType: a2p['tx_type'] as String,
-      txDate: a2p['tx_date'] as String?,
-      amount: a2p['amount'] as String,
-      currency: a2p['currency'] as String,
-      holdAmountCny: a2p['hold_amount_cny'] as String?,
-      fxHoldRatio: a2p['fx_hold_ratio'] as String?,
-      fxCashbackRate: a2p['fx_cashback_rate'] as String?,
-      categoryId: a2p['category_id'] as String?,
-      budgetPoolId: a2p['budget_pool_id'] as String?,
-      merchantOrNote: a2p['merchant_or_note'] as String,
-    );
-    refs['TX_2'] = (tx2['header'] as Map<String, dynamic>)['id'] as String;
-    assertTxMatches(tx2, exp['step_2_hold_tx_zero_cb'] as Map<String, dynamic>, refs, 'scenario_d.step2.tx');
-    assertBudgetDashboardMatches(
-      engine.getMonthlyBudgetDashboard('2026-11', '2026-11-15'),
-      exp['after_hold_budget_status'] as Map<String, dynamic>,
-      'scenario_d.after_hold.dashboard',
-    );
-
-    final a3 = actions[2] as Map<String, dynamic>;
-    final tx1Settled = engine.settleMastercardTransaction(
-      refs[a3['target_tx_ref'] as String]!,
-      a3['settledAmountCny'] as String,
-    );
-    assertTxMatches(
-      tx1Settled,
-      exp['step_3_settled_tx_1pct'] as Map<String, dynamic>,
-      refs,
-      'scenario_d.step3.settled1',
-    );
-
-    final a4 = actions[3] as Map<String, dynamic>;
-    final tx2Settled = engine.settleMastercardTransaction(
-      refs[a4['target_tx_ref'] as String]!,
-      a4['settledAmountCny'] as String,
-    );
-    assertTxMatches(
-      tx2Settled,
-      exp['step_4_settled_tx_0pct'] as Map<String, dynamic>,
-      refs,
-      'scenario_d.step4.settled2',
-    );
-    assertBudgetDashboardMatches(
-      engine.getMonthlyBudgetDashboard('2026-11', '2026-11-15'),
-      exp['after_settle_budget_status'] as Map<String, dynamic>,
-      'scenario_d.after_settle.dashboard',
-    );
-  }
-
-  // Scenario E: Project tag exemption & month rollover (ACCUMULATE + RESET)
-  {
-    final se = sMap['scenario_e_project_exemption_and_month_rollover']!;
-    final actions = se['actions'] as List<dynamic>;
-    final exp = se['expected'] as Map<String, dynamic>;
-    final engine = FlutterLedgerEngine(bridge: bridge, seedDemoData: true);
-
-    for (var i = 0; i < 4; i++) {
-      final act = actions[i] as Map<String, dynamic>;
-      engine.recordFromDsl(
-        act['rawText'] as String,
-        txDate: act['txDate'] as String?,
-      );
-    }
-    assertBudgetDashboardMatches(
-      engine.getMonthlyBudgetDashboard('2026-11', '2026-11-15'),
-      exp['nov_2026_budget_status'] as Map<String, dynamic>,
-      'scenario_e.nov_2026',
-    );
-
-    final r1 = actions[4] as Map<String, dynamic>;
-    final decRows = engine.executeMonthRollover(
-      r1['fromYearMonth'] as String,
-      r1['toYearMonth'] as String,
-    );
-    assertPoolsMatch(
-      decRows,
-      exp['dec_2026_after_all_accumulate_rollover'] as List<dynamic>,
-      'scenario_e.dec_after_rollover',
-    );
-
-    final a6 = actions[5] as Map<String, dynamic>;
-    engine.recordFromDsl(
-      a6['rawText'] as String,
-      txDate: a6['txDate'] as String?,
-    );
-    assertBudgetDashboardMatches(
-      engine.getMonthlyBudgetDashboard('2026-12', '2026-12-15'),
-      exp['dec_2026_before_jan_rollover'] as Map<String, dynamic>,
-      'scenario_e.dec_before_jan_rollover',
-    );
-
-    final a7 = actions[6] as Map<String, dynamic>;
+    final engine = FlutterLedgerEngine(bridge: bridge);
     engine.upsertBudgetPool(
-      id: a7['id'] as String,
-      rolloverStrategy: a7['rollover_strategy'] as String,
+      id: 'POOL_DAILY',
+      name: '日常',
+      poolType: 'DAILY',
+      rolloverStrategy: 'ACCUMULATE',
+      isMonthlyBudget: true,
     );
-    final a8 = actions[7] as Map<String, dynamic>;
-    final janRows = engine.executeMonthRollover(
-      a8['fromYearMonth'] as String,
-      a8['toYearMonth'] as String,
+    engine.upsertBudgetPool(
+      id: 'POOL_FLEX',
+      name: '弹性',
+      poolType: 'FLEX',
+      rolloverStrategy: 'RESET',
+      isMonthlyBudget: true,
     );
-    assertPoolsMatch(
-      janRows,
-      exp['jan_2027_after_mixed_reset_accumulate_rollover'] as List<dynamic>,
-      'scenario_e.jan_2027',
+    engine.setMonthlyBudget(
+      yearMonth: '2026-11',
+      poolId: 'POOL_DAILY',
+      baseAllocation: '600.00',
+    );
+    engine.setMonthlyBudget(
+      yearMonth: '2026-11',
+      poolId: 'POOL_FLEX',
+      baseAllocation: '400.00',
+    );
+
+    final tx = engine.recordManualTransaction(
+      amount: '100.00',
+      budgetPoolId: 'POOL_DAILY',
+      merchantOrNote: '食堂午餐',
+      txDate: '2026-11-10',
+    );
+    engine.recordManualTransaction(
+      amount: '150.00',
+      budgetPoolId: 'POOL_FLEX',
+      merchantOrNote: '耳机',
+      txDate: '2026-11-12',
+    );
+
+    final dec1 = engine.getMonthlyBudgetStatus('2026-12');
+    checkEq(
+      dec1.firstWhere((p) => p['pool_id'] == 'POOL_DAILY')['rollover_from_prev'],
+      '500.00',
+      'v2.rollover.dec1.daily',
+    );
+    checkEq(
+      dec1.firstWhere((p) => p['pool_id'] == 'POOL_FLEX')['rollover_from_prev'],
+      '0.00',
+      'v2.rollover.dec1.flex_reset',
+    );
+
+    // Backdated edit in 2026-11 propagates dynamically to 2026-12 & 2027-01
+    engine.updateTransaction(
+      (tx['header'] as Map<String, dynamic>)['id'] as String,
+      <String, dynamic>{'total_gross': '200.00', 'discount': '0.00'},
+    );
+    final dec2 = engine.getMonthlyBudgetStatus('2026-12');
+    checkEq(
+      dec2.firstWhere((p) => p['pool_id'] == 'POOL_DAILY')['rollover_from_prev'],
+      '400.00',
+      'v2.rollover.dec2.daily_after_edit',
+    );
+    final jan = engine.getMonthlyBudgetStatus('2027-01');
+    checkEq(
+      jan.firstWhere((p) => p['pool_id'] == 'POOL_DAILY')['rollover_from_prev'],
+      '1000.00',
+      'v2.rollover.jan.daily',
+    );
+
+    // Project tag date normalization & monthly pool exemption
+    final proj = engine.upsertProjectTag(
+      id: 'TAG_PROJ',
+      name: '专项测试',
+      targetBudget: '1000.00',
+      startDate: '2026-12-1',
+      endDate: '2027-1-5',
+    );
+    checkEq(proj['start_date'], '2026-12-01', 'v2.project.start_date_norm');
+    checkEq(proj['end_date'], '2027-01-05', 'v2.project.end_date_norm');
+
+    engine.recordManualTransaction(
+      amount: '300.00',
+      budgetPoolId: 'POOL_FLEX',
+      projectTagId: 'TAG_PROJ',
+      merchantOrNote: '专项大件',
+      txDate: '2026-12-20',
+    );
+    final dec3 = engine.getMonthlyBudgetStatus('2026-12');
+    checkEq(
+      dec3.firstWhere((p) => p['pool_id'] == 'POOL_FLEX')['spent_net'],
+      '0.00',
+      'v2.project.exempt_from_monthly_pool',
     );
   }
 

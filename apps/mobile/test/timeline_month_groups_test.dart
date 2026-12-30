@@ -179,11 +179,9 @@ void main() {
         );
       }
       engine.recordManualTransaction(
-        amount: '10.00',
-        currency: 'USD',
-        fxCashbackRate: '0.00',
+        amount: '72.00',
         budgetPoolId: 'POOL_FLEX',
-        merchantOrNote: '上月外币冻结单',
+        merchantOrNote: '上月云服务消费',
         txDate: formatYmd(prevDt1),
       );
       for (var i = 0; i < 5; i++) {
@@ -241,29 +239,8 @@ void main() {
       MorphCollapsibleChevronPosition.trailing,
     );
     expect(find.text(prev1DateHeader), findsNothing);
-    expect(find.text('上月外币冻结单'), findsNothing);
+    expect(find.text('上月云服务消费'), findsNothing);
     expect(find.text('前月历史_0'), findsNothing);
-
-    // Pending/frozen badge appears only on prevYm1
-    expect(
-      find.byKey(ValueKey<String>('month_pending_badge_$prevYm1')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(ValueKey<String>('month_pending_badge_$prevYm1')),
-        matching: find.text('待清算 1'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(ValueKey<String>('month_pending_badge_$currentYm')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(ValueKey<String>('month_pending_badge_$prevYm2')),
-      findsNothing,
-    );
 
     // Toggle prevYm1 month -> expands its date header (card still collapsed), then tap date header
     await tester.tap(prev1MonthFinder);
@@ -274,16 +251,16 @@ void main() {
     );
     expect(find.byType(MorphCollapsibleHeader), findsAtLeastNWidgets(2));
     expect(find.text(prev1DateHeader), findsOneWidget);
-    expect(find.text('上月外币冻结单'), findsNothing);
+    expect(find.text('上月云服务消费'), findsNothing);
 
     await tester.tap(find.text(prev1DateHeader));
     await tester.pumpAndSettle();
     await tester.dragUntilVisible(
-      find.text('上月外币冻结单'),
+      find.text('上月云服务消费'),
       find.byType(CustomScrollView),
       const Offset(0, -200),
     );
-    expect(find.text('上月外币冻结单'), findsOneWidget);
+    expect(find.text('上月云服务消费'), findsOneWidget);
 
     // Collapse prevYm1 back up
     await tester.dragUntilVisible(

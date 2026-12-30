@@ -82,8 +82,6 @@ class _GeekLedgerAppState extends State<GeekLedgerApp>
     try {
       final storagePath = MobilePlatformBridge.getStorageFilePathSync();
       final engine = FlutterLedgerEngine(storageFilePath: storagePath);
-      final currentYm = getLocalTodayDateStr().substring(0, 7);
-      engine.ensureAutoRolloverForMonth(currentYm);
       _ownedEngine = engine;
     } catch (e) {
       _initError = e.toString();

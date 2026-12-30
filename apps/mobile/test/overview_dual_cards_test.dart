@@ -9,10 +9,20 @@ import 'package:morph_ui/morph_ui.dart' show MorphCard;
 
 import 'test_helpers.dart';
 
+String _prevYmOf(String ym) {
+  final parts = ym.split('-');
+  final year = int.parse(parts[0]);
+  final month = int.parse(parts[1]);
+  if (month == 1) {
+    return '${year - 1}-12';
+  }
+  return '$year-${(month - 1).toString().padLeft(2, '0')}';
+}
+
 void main() {
   group('Overview dual-card state aggregation', () {
     test(
-        'getOverviewTodayMetrics aggregates rollover, discount conservation, pending holds, and clamps negative baseline',
+        'getOverviewTodayMetrics aggregates dynamic rollover, discount conservation, and clamps negative baseline',
         () {
       final engine = FlutterLedgerEngine();
       engine.upsertBudgetPool(
@@ -29,20 +39,41 @@ void main() {
         rolloverStrategy: 'ACCUMULATE',
         isMonthlyBudget: true,
       );
+      // Seed 2026-11 to derive +120.00 (DAILY) and -20.50 (FLEX) rollover into 2026-12
+      engine.setMonthlyBudget(
+        yearMonth: '2026-11',
+        poolId: 'POOL_DAILY',
+        baseAllocation: '620.00',
+      );
+      engine.recordManualTransaction(
+        amount: '500.00',
+        budgetPoolId: 'POOL_DAILY',
+        merchantOrNote: '上月日常',
+        txDate: '2026-11-10',
+      );
+      engine.setMonthlyBudget(
+        yearMonth: '2026-11',
+        poolId: 'POOL_FLEX',
+        baseAllocation: '400.00',
+      );
+      engine.recordManualTransaction(
+        amount: '420.50',
+        budgetPoolId: 'POOL_FLEX',
+        merchantOrNote: '上月弹性超支',
+        txDate: '2026-11-12',
+      );
       engine.setMonthlyBudget(
         yearMonth: '2026-12',
         poolId: 'POOL_DAILY',
         baseAllocation: '620.00',
-        rolloverFromPrev: '120.00',
       );
       engine.setMonthlyBudget(
         yearMonth: '2026-12',
         poolId: 'POOL_FLEX',
         baseAllocation: '400.00',
-        rolloverFromPrev: '-20.50',
       );
 
-      // 1. DSL '-' populates platform_discount (voucher/platform reduction)
+      // 1. DSL '-' populates unified discount
       engine.recordFromDsl(
         '午餐套餐 35 - 5',
         txDate: '2026-12-18',
@@ -50,7 +81,7 @@ void main() {
           0: <String, String?>{'budget_pool_id': 'POOL_DAILY'},
         },
       );
-      // 2. DSL '=' populates payment_discount (order-direct / bundle discount)
+      // 2. DSL '=' populates unified discount across split pools
       engine.recordFromDsl(
         '牛奶 20 + 排针 15 = 30',
         txDate: '2026-12-18',
@@ -70,28 +101,14 @@ void main() {
         merchantOrNote: '报名费',
         txDate: '2026-12-18',
       );
-      // 4. Foreign-currency PENDING_HOLD transaction (0% cashback for exact discount test)
-      final holdTx = engine.recordManualTransaction(
-        amount: '10.00',
-        currency: 'USD',
-        holdAmountCny: '73.50',
-        fxCashbackRate: '0.00',
-        budgetPoolId: 'POOL_FLEX',
-        merchantOrNote: 'CloudHost',
-        txDate: '2026-12-17',
-      );
 
       final metrics = engine.getOverviewTodayMetrics('2026-12', '2026-12-18');
       expect(metrics['totalMonthlyRollover'], '99.50');
       expect(metrics['hasMonthlyRollover'], isTrue);
       expect(metrics['totalMonthlyBudget'], '1119.50');
       expect(metrics['totalMonthlySaved'], '10.00');
-      expect(metrics['monthlyVoucherSaved'], '5.00');
-      expect(metrics['monthlyOrderDiscountSaved'], '5.00');
       expect(metrics['todayDailyPoolSpent'], '50.00'); // 30.00 + 20.00
       expect(metrics['todayDailyPoolSaved'], '5.00'); // from 午餐套餐 35 - 5
-      expect(metrics['monthlyPendingHoldCount'], 1);
-      expect(metrics['monthlyPendingHoldTotal'], '73.50');
       expect(metrics['daysInMonth'], 31);
       expect(metrics['elapsedDays'], 18);
       expect(metrics['remainingDays'], 14);
@@ -101,16 +118,6 @@ void main() {
       expect(metrics['dailyAllowance'], '52.86');
       expect(metrics['todayDailyPoolRemaining'], '2.86');
       expect(metrics['isTodayDailyOverBaseline'], isFalse);
-
-      // Settle FX clears pending hold count/total
-      engine.settleMastercardTransaction(
-        (holdTx['header'] as Map<String, dynamic>)['id'] as String,
-        '71.00',
-        cashbackRate: '0.00',
-      );
-      final afterSettle = engine.getOverviewTodayMetrics('2026-12', '2026-12-18');
-      expect(afterSettle['monthlyPendingHoldCount'], 0);
-      expect(afterSettle['monthlyPendingHoldTotal'], '0.00');
 
       // Negative yesterday-closing daily pool balance clamps dailyAllowance to 0.00
       final negEngine = FlutterLedgerEngine();
@@ -148,12 +155,13 @@ void main() {
 
   group('Overview dual-card UI & interactions', () {
     testWidgets(
-        'Card 1 rollover badges, savings breakdown sheet, pending hold badge + settle flow, and Card 2 overspend/normal states',
+        'Card 1 rollover badges, unified savings breakdown sheet, and Card 2 overspend/normal states',
         (WidgetTester tester) async {
       await setPhoneViewport(tester);
       final engine = FlutterLedgerEngine();
       final today = getLocalTodayDateStr();
       final currentYm = today.substring(0, 7);
+      final prevYm = _prevYmOf(currentYm);
 
       engine.upsertBudgetPool(
         id: 'POOL_DAILY',
@@ -162,14 +170,25 @@ void main() {
         rolloverStrategy: 'ACCUMULATE',
         isMonthlyBudget: true,
       );
+      // Derive +120.00 rollover from previous month
+      engine.setMonthlyBudget(
+        yearMonth: prevYm,
+        poolId: 'POOL_DAILY',
+        baseAllocation: '1200.00',
+      );
+      final prevTx = engine.recordManualTransaction(
+        amount: '1080.00',
+        budgetPoolId: 'POOL_DAILY',
+        merchantOrNote: '上月常规消费',
+        txDate: '$prevYm-10',
+      );
       engine.setMonthlyBudget(
         yearMonth: currentYm,
         poolId: 'POOL_DAILY',
         baseAllocation: '1200.00',
-        rolloverFromPrev: '120.00',
       );
 
-      // Platform voucher discount (5.00) + order direct discount (3.00)
+      // Unified discount (5.00 + 3.00 = 8.00)
       engine.recordFromDsl(
         '外卖午饭 25 - 5',
         txDate: today,
@@ -183,16 +202,6 @@ void main() {
         itemTargetOverrides: <int, Map<String, String?>>{
           0: <String, String?>{'budget_pool_id': 'POOL_DAILY'},
         },
-      );
-      // Pending FX hold in current month
-      engine.recordManualTransaction(
-        amount: '5.00',
-        currency: 'USD',
-        holdAmountCny: '36.75',
-        fxCashbackRate: '0.00',
-        budgetPoolId: 'POOL_DAILY',
-        merchantOrNote: 'Figma',
-        txDate: today,
       );
 
       await tester.pumpWidget(GeekLedgerApp(engine: engine));
@@ -219,7 +228,7 @@ void main() {
       expect(card1Widget.borderRadius, card2Widget.borderRadius);
       expect(card1Widget.padding, card2Widget.padding);
 
-      // Rollover inline secondary text (NOT a capsule) + savings pill + pending hold badge on Card 1
+      // Rollover inline secondary text (NOT a capsule) + savings pill on Card 1
       expect(find.text('含滚存 +¥120'), findsOneWidget);
       expect(
         find.ancestor(
@@ -229,7 +238,7 @@ void main() {
         findsNothing,
       );
       expect(find.text('本月已省 ¥8.00'), findsOneWidget);
-      expect(find.text('含冻结 ¥36.75'), findsOneWidget);
+      expect(find.textContaining('含冻结'), findsNothing);
 
       // Card 2 normal state renders single 余 ¥... capsule and omits redundant 今日余/今省
       expect(find.textContaining('今日余'), findsNothing);
@@ -242,51 +251,36 @@ void main() {
       );
       expect(normalStatusBadge.label, startsWith('余 ¥'));
 
-      // Tap green savings pill -> breakdown bottom sheet
+      // Tap green savings pill -> breakdown bottom sheet (unified single discount)
       await tester.tap(find.text('本月已省 ¥8.00'));
       await tester.pumpAndSettle();
       expect(find.text('本月已省明细'), findsOneWidget);
-      expect(find.text('券核销 / 平台满减'), findsOneWidget);
-      expect(find.text('¥5.00'), findsOneWidget);
-      expect(find.text('订单直减 / 凑单返现'), findsOneWidget);
-      expect(find.text('¥3.00'), findsOneWidget);
+      expect(find.text('累计已省'), findsOneWidget);
+      expect(find.text('¥8.00'), findsOneWidget);
       await tester.tapAt(const Offset(180, 100));
       await tester.pumpAndSettle();
 
-      // Tap pending hold badge -> sheet -> 去清算 -> SettleFxDialog
-      await tester.tap(find.text('含冻结 ¥36.75'));
-      await tester.pumpAndSettle();
-      expect(find.text('本月待清算外币预授权 (1)'), findsOneWidget);
-      await tester.tap(find.text('去清算'));
-      await tester.pumpAndSettle();
-      expect(find.text('万事达外币预授权清算'), findsOneWidget);
-      await tester.tap(find.text('取消'));
-      await tester.pumpAndSettle();
-
-      // Negative rollover shows 含抵扣 -¥45.50
-      engine.setMonthlyBudget(
-        yearMonth: currentYm,
-        poolId: 'POOL_DAILY',
-        baseAllocation: '1200.00',
-        rolloverFromPrev: '-45.50',
+      // Backdated edit produces negative rollover -> shows 含抵扣 -¥45.50
+      final prevTxId = (prevTx['header'] as Map<String, dynamic>)['id'] as String;
+      engine.updateTransaction(
+        prevTxId,
+        <String, dynamic>{'total_gross': '1245.50'},
       );
       await tester.pumpAndSettle();
       expect(find.text('含抵扣 -¥45.50'), findsOneWidget);
 
-      // Zero rollover hides rollover badge completely
-      engine.setMonthlyBudget(
-        yearMonth: currentYm,
-        poolId: 'POOL_DAILY',
-        baseAllocation: '1200.00',
-        rolloverFromPrev: '0.00',
+      // Zero rollover hides rollover text completely
+      engine.updateTransaction(
+        prevTxId,
+        <String, dynamic>{'total_gross': '1200.00'},
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('含滚存'), findsNothing);
       expect(find.textContaining('含抵扣'), findsNothing);
 
-      // Card 2 overspend state when daily spend exceeds baseline
+      // Card 2 overspend state when daily spend exceeds baseline (even on last day of month)
       engine.recordManualTransaction(
-        amount: '400.00',
+        amount: '1500.00',
         budgetPoolId: 'POOL_DAILY',
         merchantOrNote: '大额采购',
         txDate: today,
@@ -307,6 +301,7 @@ void main() {
       final engine = FlutterLedgerEngine();
       final today = getLocalTodayDateStr();
       final currentYm = today.substring(0, 7);
+      final prevYm = _prevYmOf(currentYm);
 
       engine.upsertBudgetPool(
         id: 'POOL_DAILY',
@@ -315,18 +310,21 @@ void main() {
         rolloverStrategy: 'ACCUMULATE',
         isMonthlyBudget: true,
       );
-      engine.upsertBudgetPool(
-        id: 'POOL_FLEX',
-        name: '月度弹性发展池',
-        poolType: 'FLEX',
-        rolloverStrategy: 'ACCUMULATE',
-        isMonthlyBudget: true,
+      engine.setMonthlyBudget(
+        yearMonth: prevYm,
+        poolId: 'POOL_DAILY',
+        baseAllocation: '900.00',
+      );
+      engine.recordManualTransaction(
+        amount: '649.50',
+        budgetPoolId: 'POOL_DAILY',
+        merchantOrNote: '上月日常',
+        txDate: '$prevYm-10',
       );
       engine.setMonthlyBudget(
         yearMonth: currentYm,
         poolId: 'POOL_DAILY',
         baseAllocation: '900.00',
-        rolloverFromPrev: '250.50',
       );
       engine.recordFromDsl(
         '大餐聚会 1280 - 80',
@@ -334,15 +332,6 @@ void main() {
         itemTargetOverrides: <int, Map<String, String?>>{
           0: <String, String?>{'budget_pool_id': 'POOL_DAILY'},
         },
-      );
-      engine.recordManualTransaction(
-        amount: '12.34',
-        currency: 'USD',
-        holdAmountCny: '90.62',
-        fxCashbackRate: '0.00',
-        budgetPoolId: 'POOL_FLEX',
-        merchantOrNote: 'Server',
-        txDate: today,
       );
 
       await tester.pumpWidget(
@@ -389,6 +378,7 @@ void main() {
       final engine = FlutterLedgerEngine();
       final today = getLocalTodayDateStr();
       final currentYm = today.substring(0, 7);
+      final prevYm = _prevYmOf(currentYm);
 
       engine.upsertBudgetPool(
         id: 'POOL_DAILY',
@@ -397,18 +387,21 @@ void main() {
         rolloverStrategy: 'ACCUMULATE',
         isMonthlyBudget: true,
       );
-      engine.upsertBudgetPool(
-        id: 'POOL_FLEX',
-        name: '月度弹性发展池',
-        poolType: 'FLEX',
-        rolloverStrategy: 'ACCUMULATE',
-        isMonthlyBudget: true,
+      engine.setMonthlyBudget(
+        yearMonth: prevYm,
+        poolId: 'POOL_DAILY',
+        baseAllocation: '900.00',
+      );
+      engine.recordManualTransaction(
+        amount: '649.50',
+        budgetPoolId: 'POOL_DAILY',
+        merchantOrNote: '上月日常',
+        txDate: '$prevYm-10',
       );
       engine.setMonthlyBudget(
         yearMonth: currentYm,
         poolId: 'POOL_DAILY',
         baseAllocation: '900.00',
-        rolloverFromPrev: '250.50',
       );
       engine.recordFromDsl(
         '大餐聚会 1280 - 80',
@@ -416,15 +409,6 @@ void main() {
         itemTargetOverrides: <int, Map<String, String?>>{
           0: <String, String?>{'budget_pool_id': 'POOL_DAILY'},
         },
-      );
-      engine.recordManualTransaction(
-        amount: '12.34',
-        currency: 'USD',
-        holdAmountCny: '90.62',
-        fxCashbackRate: '0.00',
-        budgetPoolId: 'POOL_FLEX',
-        merchantOrNote: 'Server',
-        txDate: today,
       );
 
       await tester.pumpWidget(
@@ -443,7 +427,6 @@ void main() {
       expect(find.byType(TodayDecisionCard), findsOneWidget);
       expect(find.text('含滚存 +¥250.50'), findsOneWidget);
       expect(find.text('本月已省 ¥80.00'), findsOneWidget);
-      expect(find.text('含冻结 ¥90.62'), findsOneWidget);
       expect(find.textContaining('超支 ¥'), findsOneWidget);
 
       final listView = tester.widget<ListView>(

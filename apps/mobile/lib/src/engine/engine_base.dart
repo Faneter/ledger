@@ -60,7 +60,6 @@ abstract class _LedgerEngineBase {
 
   List<Map<String, dynamic>> budgetPools = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> monthlyBudgets = <Map<String, dynamic>>[];
-  List<Map<String, dynamic>> categories = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> projectTags = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> transactions = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> recurringRules = <Map<String, dynamic>>[];
@@ -77,7 +76,8 @@ abstract class _LedgerEngineBase {
   String? lastSyncError;
   int syncedOplogCount = 0;
   List<Map<String, dynamic>> conflicts = <Map<String, dynamic>>[];
-  Set<int> dismissedRecurringRuleIds = <int>{};
+  /// Month-scoped dismissed recurring rule keys in format `"YYYY-MM:<ruleId>"`.
+  Set<String> dismissedRecurringKeys = <String>{};
 
   int _txSeq = 0;
   int _itemSeq = 0;
@@ -148,7 +148,6 @@ abstract class _LedgerEngineBase {
     }
   }
   void _recomputeSeqWatermarks();
-  void recomputeSubsequentRolloversFrom(String sourceYearMonth);
   int compactSyncedOplog({int retainRecentSynced = defaultRetainSyncedOplogs});
   Map<String, dynamic> exportFullSyncBundle();
   Map<String, int> importFullSyncBundle(Map<String, dynamic> rawMap);
@@ -158,13 +157,12 @@ abstract class _LedgerEngineBase {
   void resetToDefaultSeed() {
     budgetPools = _cloneListOfMaps(_seedBudgetPools);
     monthlyBudgets = _cloneListOfMaps(_seedMonthlyBudgets202611);
-    categories = _cloneListOfMaps(_seedCategories);
     projectTags = _cloneListOfMaps(_seedProjectTags);
     recurringRules = _cloneListOfMaps(_seedRecurringRules);
     transactions = <Map<String, dynamic>>[];
     syncOplog = <Map<String, dynamic>>[];
     conflicts = <Map<String, dynamic>>[];
-    dismissedRecurringRuleIds = <int>{};
+    dismissedRecurringKeys = <String>{};
     isOfflineMode = false;
     isSyncing = false;
     serverEpochId = null;
@@ -172,14 +170,11 @@ abstract class _LedgerEngineBase {
     lastSyncAt = null;
     lastSyncError = null;
     syncedOplogCount = 0;
-    settings = <String, String>{
-      'fx_default_cashback_rate': '0.0100',
-      'fx_default_hold_ratio': '1.020',
-    };
+    settings = <String, String>{};
     _txSeq = 0;
     _itemSeq = 0;
     _monthlyBudgetSeq = 4;
-    _recurringSeq = 2;
+    _recurringSeq = 1;
     saveToDisk();
     notifyListeners();
   }
@@ -194,13 +189,12 @@ abstract class _LedgerEngineBase {
     final prevAppBarVariant = settings['cupertino_app_bar_variant'];
     budgetPools = <Map<String, dynamic>>[];
     monthlyBudgets = <Map<String, dynamic>>[];
-    categories = <Map<String, dynamic>>[];
     projectTags = <Map<String, dynamic>>[];
     recurringRules = <Map<String, dynamic>>[];
     transactions = <Map<String, dynamic>>[];
     syncOplog = <Map<String, dynamic>>[];
     conflicts = <Map<String, dynamic>>[];
-    dismissedRecurringRuleIds = <int>{};
+    dismissedRecurringKeys = <String>{};
     isOfflineMode = false;
     isSyncing = false;
     serverEpochId = null;
@@ -209,8 +203,6 @@ abstract class _LedgerEngineBase {
     lastSyncError = null;
     syncedOplogCount = 0;
     settings = <String, String>{
-      'fx_default_cashback_rate': '0.0100',
-      'fx_default_hold_ratio': '1.020',
       'theme_mode': preserveAppearance && prevThemeMode != null
           ? prevThemeMode
           : 'system',
@@ -248,15 +240,6 @@ abstract class _LedgerEngineBase {
 
   String _nowIso() => DateTime.now().toUtc().toIso8601String();
 
-  Map<String, dynamic> _getFxConfig() {
-    return <String, dynamic>{
-      'defaultCashbackRate': settings['fx_default_cashback_rate'] ?? '0.0100',
-      'defaultHoldRatio': settings['fx_default_hold_ratio'] ?? '1.020',
-      if (settings.containsKey('fx_monthly_cashback_cap_cny'))
-        'monthlyCashbackCapCny': settings['fx_monthly_cashback_cap_cny'],
-    };
-  }
-
   void _appendOpLog(
     String entityType,
     String entityId,
@@ -280,48 +263,41 @@ abstract class _LedgerEngineBase {
   void _assertConservationLaw(Map<String, dynamic> txAgg) {
     final header = txAgg['header'] as Map<String, dynamic>;
     final items = txAgg['items'] as List<dynamic>;
-    if (header['tx_type'] == 'EXPENSE' && items.isNotEmpty) {
-      final sumGross = _bridge.sumCny(
-        items
-            .map((it) => (it as Map<String, dynamic>)['item_gross'] as Object)
-            .toList(),
-      );
-      final sumNet = _bridge.sumCny(
-        items
-            .map((it) => (it as Map<String, dynamic>)['item_net'] as Object)
-            .toList(),
-      );
-      if (!_bridge.equalsCny(sumGross, header['total_gross'] as Object) ||
-          !_bridge.equalsCny(sumNet, header['total_net'] as Object)) {
+    if (header['tx_type'] == 'EXPENSE') {
+      final grossCents = _FixedMath.toCents(_bridge, header['total_gross'] as Object);
+      final discCents = _FixedMath.toCents(_bridge, (header['discount'] as Object?) ?? '0.00');
+      final netCents = _FixedMath.toCents(_bridge, header['total_net'] as Object);
+      if (grossCents - discCents != netCents) {
         throw StateError(
-          'Conservation law violated: header=(${header['total_gross']}, ${header['total_net']}), '
-          'items=($sumGross, $sumNet)',
+          'Header conservation law violated: gross (${header['total_gross']}) - discount (${header['discount']}) != net (${header['total_net']})',
         );
       }
-    }
-  }
-
-  String _getMonthlyRemainingFxCashbackCap(String yearMonth) {
-    final capSetting = settings['fx_monthly_cashback_cap_cny'];
-    if (capSetting == null || capSetting.trim().isEmpty) {
-      return '999999999.00';
-    }
-    var usedCashback = BigInt.zero;
-    for (final tx in transactions) {
-      final h = tx['header'] as Map<String, dynamic>;
-      if (h['is_deleted'] == true) continue;
-      final txDate = (h['tx_date'] as String?) ?? '';
-      final origCurr = (h['original_currency'] as String?) ?? 'CNY';
-      if (txDate.startsWith(yearMonth) && origCurr != 'CNY') {
-        usedCashback += _FixedMath.toCents(
-          _bridge,
-          (h['payment_discount'] as Object?) ?? '0.00',
+      if (items.isNotEmpty) {
+        final sumGross = _bridge.sumCny(
+          items
+              .map((it) => (it as Map<String, dynamic>)['item_gross'] as Object)
+              .toList(),
         );
+        final sumDisc = _bridge.sumCny(
+          items
+              .map((it) => ((it as Map<String, dynamic>)['allocated_discount'] as Object?) ?? '0.00')
+              .toList(),
+        );
+        final sumNet = _bridge.sumCny(
+          items
+              .map((it) => (it as Map<String, dynamic>)['item_net'] as Object)
+              .toList(),
+        );
+        if (!_bridge.equalsCny(sumGross, header['total_gross'] as Object) ||
+            !_bridge.equalsCny(sumDisc, (header['discount'] as Object?) ?? '0.00') ||
+            !_bridge.equalsCny(sumNet, header['total_net'] as Object)) {
+          throw StateError(
+            'Conservation law violated: header=(${header['total_gross']}, ${header['discount']}, ${header['total_net']}), '
+            'items=($sumGross, $sumDisc, $sumNet)',
+          );
+        }
       }
     }
-    final capCents = _FixedMath.toCents(_bridge, capSetting);
-    final rem = capCents - usedCashback;
-    return _FixedMath.fromCents(rem < BigInt.zero ? BigInt.zero : rem);
   }
 
   String _asMoney(dynamic v, [String fallback = '0.00']) {

@@ -6,15 +6,17 @@ import 'package:morph_ui/morph_ui.dart'
         MorphListTile,
         showMorphDatePicker;
 
-import '../ledger_engine.dart' show getLocalTodayDateStr;
+import '../ledger_engine.dart' show getLocalTodayDateStr, normalizeStrictIsoDate;
 
-Future<void> _pickDateInto(
+Future<String?> _pickDate(
   BuildContext context,
-  TextEditingController ctrl, {
+  String current, {
   String title = '选择日期',
 }) async {
-  final raw = ctrl.text.trim();
-  final parsed = DateTime.tryParse('${raw}T00:00:00') ?? DateTime.now();
+  final normalized = normalizeStrictIsoDate(current, throwOnInvalid: false);
+  final parsed = normalized != null
+      ? (DateTime.tryParse('${normalized}T00:00:00') ?? DateTime.now())
+      : DateTime.now();
   final picked = await showMorphDatePicker(
     context: context,
     initialDate: parsed,
@@ -27,9 +29,7 @@ Future<void> _pickDateInto(
     monthLabelBuilder: (m) => '$m月',
     dayLabelBuilder: (d) => '$d日',
   );
-  if (picked != null) {
-    ctrl.text = getLocalTodayDateStr(picked);
-  }
+  return picked != null ? getLocalTodayDateStr(picked) : null;
 }
 
 class EditTransactionDialog extends StatefulWidget {
@@ -63,7 +63,11 @@ class _EditTransactionDialogState extends State<EditTransactionDialog> {
     _noteCtrl = TextEditingController(text: widget.initialNote);
     _grossCtrl = TextEditingController(text: widget.initialGross);
     _discCtrl = TextEditingController(text: widget.initialDiscount);
-    _dateCtrl = TextEditingController(text: widget.initialDate);
+    final normDate = normalizeStrictIsoDate(
+      widget.initialDate,
+      throwOnInvalid: false,
+    );
+    _dateCtrl = TextEditingController(text: normDate ?? getLocalTodayDateStr());
   }
 
   @override
@@ -75,62 +79,73 @@ class _EditTransactionDialogState extends State<EditTransactionDialog> {
     super.dispose();
   }
 
+  Future<void> _selectDate() async {
+    final picked = await _pickDate(context, _dateCtrl.text, title: '选择交易日期');
+    if (picked != null && mounted) {
+      setState(() {
+        _dateCtrl.text = picked;
+        _error = null;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return MorphAlertDialog(
       title: '编辑账单明细',
       content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            TextField(
-              controller: _noteCtrl,
-              decoration: const InputDecoration(
-                labelText: '商户 / 备注',
-                border: OutlineInputBorder(),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          TextField(
+            controller: _noteCtrl,
+            decoration: const InputDecoration(
+              labelText: '商户 / 备注',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const ValueKey<String>('edit_tx_date_field'),
+            controller: _dateCtrl,
+            readOnly: true,
+            enableInteractiveSelection: false,
+            onTap: _selectDate,
+            decoration: InputDecoration(
+              labelText: '交易日期',
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(
+                tooltip: '选择日期',
+                icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                onPressed: _selectDate,
               ),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _dateCtrl,
-              decoration: InputDecoration(
-                labelText: '交易日期 (YYYY-MM-DD)',
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  tooltip: '选择日期',
-                  icon: const Icon(Icons.calendar_today_outlined, size: 18),
-                  onPressed: () =>
-                      _pickDateInto(context, _dateCtrl, title: '选择交易日期'),
-                ),
-              ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _grossCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: '订单原价 (CNY)',
+              prefixText: '¥ ',
+              border: OutlineInputBorder(),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _grossCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: '订单原价 (CNY)',
-                prefixText: '¥ ',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _discCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: '优惠 / 折扣 (CNY)',
+              prefixText: '-¥ ',
+              border: OutlineInputBorder(),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _discCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: '优惠 / 折扣 (CNY)',
-                prefixText: '-¥ ',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
+      ),
       errorMessage: _error,
       actions: <MorphDialogAction>[
         MorphDialogAction(
@@ -150,7 +165,7 @@ class _EditTransactionDialogState extends State<EditTransactionDialog> {
               'tx_date': _dateCtrl.text.trim(),
               'merchant_or_note': _noteCtrl.text.trim(),
               'total_gross': _grossCtrl.text.trim(),
-              'payment_discount': _discCtrl.text.trim().isEmpty
+              'discount': _discCtrl.text.trim().isEmpty
                   ? '0.00'
                   : _discCtrl.text.trim(),
             });
@@ -212,8 +227,20 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
     super.initState();
     _nameCtrl = TextEditingController(text: widget.initialName);
     _budgetCtrl = TextEditingController(text: widget.initialBudget);
-    _startCtrl = TextEditingController(text: widget.initialStartDate);
-    _endCtrl = TextEditingController(text: widget.initialEndDate);
+    _startCtrl = TextEditingController(
+      text: normalizeStrictIsoDate(
+            widget.initialStartDate,
+            throwOnInvalid: false,
+          ) ??
+          '',
+    );
+    _endCtrl = TextEditingController(
+      text: normalizeStrictIsoDate(
+            widget.initialEndDate,
+            throwOnInvalid: false,
+          ) ??
+          '',
+    );
     _isActive = widget.initialActive;
   }
 
@@ -226,91 +253,137 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
     super.dispose();
   }
 
+  Future<void> _selectStartDate() async {
+    final picked =
+        await _pickDate(context, _startCtrl.text, title: '选择开始日期');
+    if (picked != null && mounted) {
+      setState(() {
+        _startCtrl.text = picked;
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _selectEndDate() async {
+    final picked = await _pickDate(context, _endCtrl.text, title: '选择截止日期');
+    if (picked != null && mounted) {
+      setState(() {
+        _endCtrl.text = picked;
+        _error = null;
+      });
+    }
+  }
+
+  Widget _buildReadOnlyDateField({
+    required Key fieldKey,
+    required TextEditingController controller,
+    required String label,
+    required VoidCallback onPick,
+    required VoidCallback onClear,
+  }) {
+    final hasValue = controller.text.trim().isNotEmpty;
+    return TextField(
+      key: fieldKey,
+      controller: controller,
+      readOnly: true,
+      enableInteractiveSelection: false,
+      onTap: onPick,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: '点击选择',
+        border: const OutlineInputBorder(),
+        isDense: true,
+        suffixIcon: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (hasValue)
+              IconButton(
+                tooltip: '清除日期',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                padding: EdgeInsets.zero,
+                icon: const Icon(Icons.close, size: 15),
+                onPressed: onClear,
+              ),
+            IconButton(
+              tooltip: '选择$label',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+              padding: EdgeInsets.zero,
+              icon: const Icon(Icons.calendar_today_outlined, size: 16),
+              onPressed: onPick,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MorphAlertDialog(
       title: widget.isEdit ? '编辑专项立项' : '新增跨期独立专项预算',
       content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            TextField(
-              controller: _nameCtrl,
-              decoration: const InputDecoration(
-                labelText: '专项名称（如 JLPT_N2考试专项）',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          TextField(
+            controller: _nameCtrl,
+            decoration: const InputDecoration(
+              labelText: '专项名称（如 寒假回家车票）',
+              border: OutlineInputBorder(),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _budgetCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: '总预算目标 (CNY，留空为无限场景)',
-                prefixText: '¥ ',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _budgetCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: '总预算目标 (CNY，留空为无限场景)',
+              prefixText: '¥ ',
+              border: OutlineInputBorder(),
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: TextField(
-                    controller: _startCtrl,
-                    decoration: InputDecoration(
-                      labelText: '开始日期 (YYYY-MM-DD)',
-                      border: const OutlineInputBorder(),
-                      isDense: true,
-                      suffixIcon: IconButton(
-                        tooltip: '选择开始日期',
-                        icon:
-                            const Icon(Icons.calendar_today_outlined, size: 16),
-                        onPressed: () => _pickDateInto(
-                          context,
-                          _startCtrl,
-                          title: '选择开始日期',
-                        ),
-                      ),
-                    ),
-                  ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _buildReadOnlyDateField(
+                  fieldKey: const ValueKey<String>('project_start_date_field'),
+                  controller: _startCtrl,
+                  label: '开始日期',
+                  onPick: _selectStartDate,
+                  onClear: () => setState(() => _startCtrl.clear()),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _endCtrl,
-                    decoration: InputDecoration(
-                      labelText: '截止日期 (YYYY-MM-DD)',
-                      border: const OutlineInputBorder(),
-                      isDense: true,
-                      suffixIcon: IconButton(
-                        tooltip: '选择截止日期',
-                        icon:
-                            const Icon(Icons.calendar_today_outlined, size: 16),
-                        onPressed: () =>
-                            _pickDateInto(context, _endCtrl, title: '选择截止日期'),
-                      ),
-                    ),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildReadOnlyDateField(
+                  fieldKey: const ValueKey<String>('project_end_date_field'),
+                  controller: _endCtrl,
+                  label: '截止日期',
+                  onPick: _selectEndDate,
+                  onClear: () => setState(() => _endCtrl.clear()),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            MorphListTile.switchTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: '进行中 (勾选后在记账标签栏显示)',
-              value: _isActive,
-              onChanged: (v) => setState(() => _isActive = v),
-            ),
-          ],
-        ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          MorphListTile.switchTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: '进行中 (勾选后在记账标签栏显示)',
+            value: _isActive,
+            onChanged: (v) => setState(() => _isActive = v),
+          ),
+        ],
+      ),
       errorMessage: _error,
       actions: <MorphDialogAction>[
         MorphDialogAction(
@@ -334,12 +407,18 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
                 return;
               }
             }
+            final s = _startCtrl.text.trim();
+            final e = _endCtrl.text.trim();
+            if (s.isNotEmpty && e.isNotEmpty && s.compareTo(e) > 0) {
+              setState(() => _error = '开始日期不能晚于截止日期');
+              return;
+            }
             Navigator.of(context).pop(
               ProjectDialogResult(
                 name: cleanName,
                 targetBudget: rawBudget,
-                startDate: _startCtrl.text.trim(),
-                endDate: _endCtrl.text.trim(),
+                startDate: s,
+                endDate: e,
                 isActive: _isActive,
               ),
             );

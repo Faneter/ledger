@@ -8,18 +8,14 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
   }) {
     final parsed = _bridge.parseQuickInputDsl(
       rawText,
-      categories: categories,
       projectTags: projectTags,
       budgetPools: budgetPools,
-      fxConfig: _getFxConfig(),
     );
 
     final txType = parsed['tx_type'] as String;
-    var allocationMode =
-        (parsed['allocation_mode'] as String?) ?? 'SINGLE';
+    var allocationMode = (parsed['allocation_mode'] as String?) ?? 'SINGLE';
     final totalGross = parsed['total_gross'] as String;
-    final paymentDiscount = parsed['payment_discount'] as String;
-    final platformDiscount = parsed['platform_discount'] as String;
+    final discount = (parsed['discount'] as String?) ?? '0.00';
     final totalNet = parsed['total_net'] as String;
     final parsedItems = (parsed['items'] as List<dynamic>)
         .map((e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>))
@@ -50,10 +46,6 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
       if (pid != null && !budgetPools.any((p) => p['id'] == pid)) {
         it['budget_pool_id'] = null;
       }
-      final cid = it['category_id'] as String?;
-      if (cid != null && !categories.any((c) => c['id'] == cid)) {
-        it['category_id'] = null;
-      }
     }
 
     var allocationOverridden = false;
@@ -72,15 +64,12 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
       }
     }
 
-    if (allocationOverridden &&
-        txType == 'EXPENSE' &&
-        parsedItems.length > 1) {
+    if (allocationOverridden && txType == 'EXPENSE' && parsedItems.length > 1) {
       final splitInputs = parsedItems
           .map(
             (it) => <String, dynamic>{
               'name': it['item_name'],
               'gross': it['item_gross'],
-              'category_id': it['category_id'],
               'budget_pool_id': it['budget_pool_id'],
               'project_tag_id': it['project_tag_id'],
               'is_primary': it['is_primary_item'],
@@ -104,19 +93,14 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
 
     parsed['allocation_mode'] = allocationMode;
     parsed['total_gross'] = totalGross;
-    parsed['payment_discount'] = paymentDiscount;
-    parsed['platform_discount'] = platformDiscount;
+    parsed['discount'] = discount;
     parsed['total_net'] = totalNet;
     parsed['items'] = parsedItems;
 
-    return <String, dynamic>{
-      'parsed': parsed,
-      'is_fx_detected': parsed['is_fx_detected'] == true ||
-          ((parsed['original_currency'] as String?) ?? 'CNY') != 'CNY',
-    };
+    return <String, dynamic>{'parsed': parsed};
   }
 
-  /// Compiles quick-input DSL in real time for mobile live split preview without mutating state.
+  /// Compiles quick-input DSL in real time for live split preview without mutating state.
   Map<String, dynamic> previewDsl(
     String rawText, {
     int? primaryItemOverrideIndex,
@@ -142,12 +126,12 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
     );
     final parsed = compiled['parsed'] as Map<String, dynamic>;
 
-    final effectiveDate =
-        (txDate != null && txDate.isNotEmpty) ? txDate : getLocalTodayDateStr();
+    final effectiveDate = (txDate != null && txDate.isNotEmpty)
+        ? (normalizeStrictIsoDate(txDate) ?? getLocalTodayDateStr())
+        : getLocalTodayDateStr();
     final txType = parsed['tx_type'] as String;
     final totalGross = parsed['total_gross'] as String;
-    final paymentDiscount = parsed['payment_discount'] as String;
-    final platformDiscount = parsed['platform_discount'] as String;
+    final discount = (parsed['discount'] as String?) ?? '0.00';
     final totalNet = parsed['total_net'] as String;
     final parsedItems = (parsed['items'] as List<dynamic>)
         .map((e) => Map<String, dynamic>.from(e as Map<dynamic, dynamic>))
@@ -156,27 +140,19 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
     final txId = _nextTxId();
     final nowIso = _nowIso();
     final currentHlc = hlc.now();
-    final settlementStatus = parsed['settlement_status'] as String;
 
     final header = <String, dynamic>{
       'id': txId,
       'tx_date': effectiveDate,
       'tx_type': txType,
       'total_gross': totalGross,
-      'platform_discount': platformDiscount,
-      'payment_discount': paymentDiscount,
+      'discount': discount,
       'total_net': totalNet,
       'allocation_mode': parsed['allocation_mode'],
-      'original_currency': parsed['original_currency'],
-      'original_amount': parsed['original_amount'],
-      'exchange_rate': parsed['exchange_rate'],
-      'settlement_status': settlementStatus,
-      'hold_amount_cny': parsed['hold_amount_cny'],
-      'fx_cashback_rate': parsed['fx_cashback_rate'],
       'raw_input_text': parsed['raw_input_text'],
       'merchant_or_note': parsed['merchant_or_note'],
+      'recurring_rule_id': null,
       'created_at': nowIso,
-      'settled_at': settlementStatus == 'SETTLED' ? nowIso : null,
       'updated_hlc': currentHlc,
       'is_deleted': false,
     };
@@ -190,7 +166,6 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
         'tx_id': txId,
         'item_index': i,
         'item_name': it['item_name'],
-        'category_id': it['category_id'],
         'budget_pool_id': it['budget_pool_id'],
         'project_tag_id': it['project_tag_id'],
         'item_gross': it['item_gross'],
@@ -207,11 +182,7 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
     };
     _assertConservationLaw(agg);
     transactions.add(agg);
-
     _appendOpLog('TRANSACTION', txId, 'UPSERT', agg, currentHlc);
-    if (effectiveDate.length >= 7) {
-      recomputeSubsequentRolloversFrom(effectiveDate.substring(0, 7));
-    }
     return _cloneMap(agg);
   }
 
@@ -220,110 +191,46 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
     String? txDate,
     required String amount,
     String discount = '0.00',
-    String? categoryId,
     String? budgetPoolId,
     String? projectTagId,
     required String merchantOrNote,
-    String currency = 'CNY',
-    String? holdAmountCny,
-    String? fxHoldRatio,
-    String? fxCashbackRate,
+    int? recurringRuleId,
   }) {
-    final effectiveDate =
-        (txDate != null && txDate.isNotEmpty) ? txDate : getLocalTodayDateStr();
+    final effectiveDate = (txDate != null && txDate.isNotEmpty)
+        ? (normalizeStrictIsoDate(txDate) ?? getLocalTodayDateStr())
+        : getLocalTodayDateStr();
     final txId = _nextTxId();
     final nowIso = _nowIso();
     final currentHlc = hlc.now();
-    final upperCurr = currency.toUpperCase();
-    final resolvedCategory = categoryId ??
-        (categories.isNotEmpty ? categories.first['id'] as String : null);
-    final catMatch = resolvedCategory != null
-        ? categories.where((c) => c['id'] == resolvedCategory).toList()
-        : <Map<String, dynamic>>[];
+
     final resolvedPool = budgetPoolId ??
-        (catMatch.isNotEmpty
-            ? (catMatch.first['default_pool_id'] as String?)
-            : (budgetPools.isNotEmpty ? budgetPools.first['id'] as String : null));
+        (txType == 'EXPENSE' && projectTagId == null && budgetPools.isNotEmpty
+            ? (budgetPools.any((p) => p['id'] == 'POOL_DAILY')
+                ? 'POOL_DAILY'
+                : budgetPools.first['id'] as String)
+            : null);
 
-    var totalGross = _bridge.formatCny(amount);
-    var paymentDiscount = _bridge.formatCny(discount);
-    String totalNet;
-    String? origCurrency = 'CNY';
-    String? origAmount;
-    var exchangeRate = '1.000000';
-    var settlementStatus = 'SETTLED';
-    var holdCny = '0.00';
-    String? appliedCashbackRate;
-    String? settledAt = nowIso;
-
-    if (txType == 'EXPENSE' && upperCurr != 'CNY') {
-      origCurrency = upperCurr;
-      origAmount = _bridge.formatCny(amount);
-      final fxCfg = _getFxConfig();
-      final holdRatioStr =
-          fxHoldRatio ?? (fxCfg['defaultHoldRatio'] as String? ?? '1.02');
-      final cashbackRateStr =
-          fxCashbackRate ?? (fxCfg['defaultCashbackRate'] as String? ?? '0.01');
-      final rateStr = defaultFxRates[upperCurr] ?? '7.200000';
-      final effectiveHold = holdAmountCny ??
-          _FixedMath.mulToCny(
-            _bridge,
-            _FixedMath.mulToCny(_bridge, amount, rateStr),
-            holdRatioStr,
-          );
-      final fxRes = _bridge.processMastercardFxLifecycle(
-        foreignAmount: amount,
-        holdAmountCny: effectiveHold,
-        holdRatio: holdRatioStr,
-        cashbackRate: cashbackRateStr,
-        monthlyRemainingCapCny: _getMonthlyRemainingFxCashbackCap(
-          effectiveDate.substring(0, 7),
-        ),
-      );
-      totalGross = fxRes['total_gross'] as String;
-      paymentDiscount = fxRes['payment_discount'] as String;
-      totalNet = fxRes['total_net'] as String;
-      exchangeRate = fxRes['exchange_rate'] as String;
-      settlementStatus = (fxRes['status'] ?? fxRes['settlement_status']) as String;
-      holdCny = fxRes['hold_amount_cny'] as String;
-      appliedCashbackRate = _bridge.roundRate(cashbackRateStr) == '0'
-          ? '0.0000'
-          : cashbackRateStr;
-      if (fxCashbackRate != null && fxCashbackRate.isNotEmpty) {
-        appliedCashbackRate = fxCashbackRate;
-      }
-      settledAt = null;
-    } else if (txType == 'INCOME') {
-      origCurrency = 'CNY';
-      paymentDiscount = '0.00';
-      totalNet = totalGross;
-    } else {
-      final grossCents = _FixedMath.toCents(_bridge, totalGross);
-      final discCents = _FixedMath.toCents(_bridge, paymentDiscount);
-      final netCents =
-          grossCents > discCents ? grossCents - discCents : BigInt.zero;
-      totalNet = _FixedMath.fromCents(netCents);
-    }
+    final totalGross = _bridge.formatCny(amount);
+    final resolvedDiscount =
+        txType == 'INCOME' ? '0.00' : _bridge.formatCny(discount);
+    final grossCents = _FixedMath.toCents(_bridge, totalGross);
+    final discCents = _FixedMath.toCents(_bridge, resolvedDiscount);
+    final totalNet = txType == 'INCOME'
+        ? totalGross
+        : _FixedMath.fromCents(grossCents - discCents);
 
     final header = <String, dynamic>{
       'id': txId,
       'tx_date': effectiveDate,
       'tx_type': txType,
       'total_gross': totalGross,
-      'platform_discount': '0.00',
-      'payment_discount': paymentDiscount,
+      'discount': resolvedDiscount,
       'total_net': totalNet,
       'allocation_mode': 'SINGLE',
-      'original_currency': origCurrency,
-      'original_amount': origAmount,
-      'exchange_rate': exchangeRate,
-      'settlement_status': settlementStatus,
-      'hold_amount_cny': holdCny,
-      'fx_cashback_rate': appliedCashbackRate,
-      'raw_input_text': '手动录入：$merchantOrNote $amount',
+      'raw_input_text': '手动录入：$merchantOrNote $totalGross',
       'merchant_or_note': merchantOrNote,
+      'recurring_rule_id': recurringRuleId,
       'created_at': nowIso,
-      'settled_at': settledAt,
       'updated_hlc': currentHlc,
       'is_deleted': false,
     };
@@ -336,11 +243,10 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
         'tx_id': txId,
         'item_index': 0,
         'item_name': merchantOrNote,
-        'category_id': resolvedCategory,
         'budget_pool_id': resolvedPool,
         'project_tag_id': projectTagId,
         'item_gross': totalGross,
-        'allocated_discount': paymentDiscount,
+        'allocated_discount': resolvedDiscount,
         'item_net': totalNet,
         'is_primary_item': true,
         'raw_formula_expr': null,
@@ -353,11 +259,7 @@ mixin _LedgerEngineDslTransactionsMixin on _LedgerEngineBase {
     };
     _assertConservationLaw(agg);
     transactions.add(agg);
-
     _appendOpLog('TRANSACTION', txId, 'UPSERT', agg, currentHlc);
-    if (effectiveDate.length >= 7) {
-      recomputeSubsequentRolloversFrom(effectiveDate.substring(0, 7));
-    }
     return _cloneMap(agg);
   }
 }

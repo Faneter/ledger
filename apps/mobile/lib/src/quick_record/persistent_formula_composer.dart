@@ -300,18 +300,10 @@ class FormulaComposerTray extends StatelessWidget {
     final parsed = preview?['parsed'] as Map<String, dynamic>?;
     final parsedItems = parsed?['items'] as List<dynamic>? ?? const <dynamic>[];
     final hasItems = parsed != null && parsedItems.isNotEmpty;
-    final hasPreview = preview?['is_fx_detected'] == true || hasItems;
+    final hasPreview = hasItems;
     final hasError = composer.errorMsg != null;
-    final hasDiscount =
-        (parsed?['payment_discount'] as String? ?? '0.00') != '0.00';
+    final hasDiscount = (parsed?['discount'] as String? ?? '0.00') != '0.00';
     final isMultiItem = parsedItems.length > 1;
-    final rawText = composer.textController.text;
-    final isFxContext = preview?['is_fx_detected'] == true ||
-        rawText.contains('\$') ||
-        RegExp(
-          r'\b(USD|JPY|EUR|GBP|HKD|CAD|AUD|SGD|KRW)\b',
-          caseSensitive: false,
-        ).hasMatch(rawText);
 
     final headerRow = Row(
       children: <Widget>[
@@ -380,7 +372,6 @@ class FormulaComposerTray extends StatelessWidget {
       footer: DslAccessoryBar(
         engine: engine,
         showTagBar: composer.showTagBar,
-        showFxFreeze: isFxContext,
         onToggleTagBar: composer.toggleTagBar,
         onInsertToken: composer.insertToken,
       ),

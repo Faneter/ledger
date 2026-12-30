@@ -28,7 +28,6 @@ class TimelineAndRecurringTab extends StatefulWidget {
     super.key,
     required this.engine,
     required this.selectedMonth,
-    required this.onSettleFx,
     required this.onPullSync,
     required this.onEngineChanged,
     this.externalProjectFilter,
@@ -38,7 +37,6 @@ class TimelineAndRecurringTab extends StatefulWidget {
 
   final FlutterLedgerEngine engine;
   final String selectedMonth;
-  final Future<void> Function(Map<String, dynamic> tx) onSettleFx;
   final Future<void> Function() onPullSync;
   final VoidCallback onEngineChanged;
   final String? externalProjectFilter;
@@ -53,7 +51,7 @@ class TimelineAndRecurringTab extends StatefulWidget {
 class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
   int _segmentIndex = 0; // 0 = 按日流水, 1 = 周期扣款
   String _keyword = '';
-  String _typeFilter = 'ALL'; // ALL | EXPENSE | INCOME | PENDING_HOLD
+  String _typeFilter = 'ALL'; // ALL | EXPENSE | INCOME
   String _targetFilter = 'ALL'; // ALL | POOL:<id> | PROJECT:<id>
   final Set<String> _expandedTxIds = <String>{};
   final Map<String, bool> _monthGroupExpanded = <String, bool>{};
@@ -172,8 +170,6 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
         }
       } else if (_typeFilter == 'INCOME') {
         if (h['tx_type'] != 'INCOME') return false;
-      } else if (_typeFilter == 'PENDING_HOLD') {
-        if (h['settlement_status'] != 'PENDING_HOLD') return false;
       }
 
       if (_targetFilter.startsWith('POOL:')) {
@@ -335,10 +331,6 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
     final savedBg = isDark
         ? const Color(0xFF065F46).withValues(alpha: 0.65)
         : const Color(0xFFD1FAE5);
-    final holdBg = isDark
-        ? Colors.amber.shade900.withValues(alpha: 0.45)
-        : Colors.amber.shade100;
-    final holdFg = isDark ? Colors.amber.shade200 : Colors.amber.shade900;
     final filtered = _filteredTransactions();
 
     var sumExpenseCents = 0;
@@ -352,7 +344,6 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
       final dateKey = (h['tx_date'] as String?) ?? '';
       final monthKey = dateKey.length >= 7 ? dateKey.substring(0, 7) : dateKey;
       final isIncome = h['tx_type'] == 'INCOME';
-      final isPendingHold = h['settlement_status'] == 'PENDING_HOLD';
       final net = double.tryParse((h['total_net'] as String?) ?? '0') ?? 0;
       final netCents = (net * 100).round();
       final discCents = isIncome ? 0 : headerTotalDiscountCents(h);
@@ -385,9 +376,6 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
           monthGroup.discountCents += discCents;
         }
       }
-      if (isPendingHold) {
-        monthGroup.pendingHoldCount += 1;
-      }
 
       final dateExpenseCents = isIncome ? 0 : netCents;
       final existingDateIdx = monthGroup.dateIndexByKey[dateKey];
@@ -398,16 +386,12 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
             dateStr: dateKey,
             txs: <Map<String, dynamic>>[tx],
             netExpenseCents: dateExpenseCents,
-            pendingHoldCount: isPendingHold ? 1 : 0,
           ),
         );
       } else {
         final dg = monthGroup.dateGroups[existingDateIdx];
         dg.txs.add(tx);
         dg.netExpenseCents += dateExpenseCents;
-        if (isPendingHold) {
-          dg.pendingHoldCount += 1;
-        }
       }
     }
 
@@ -417,9 +401,7 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
 
     final todayStr = getLocalTodayDateStr();
     final trimmedKw = _keyword.trim();
-    final hasActiveFilter = trimmedKw.isNotEmpty ||
-        _targetFilter != 'ALL' ||
-        _typeFilter == 'PENDING_HOLD';
+    final hasActiveFilter = trimmedKw.isNotEmpty || _targetFilter != 'ALL';
 
     final flatEntries = <Object>[];
     for (final monthGroup in monthGroups) {
@@ -477,21 +459,10 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                     MorphFilterChipOption<String>(value: 'ALL', label: '全部'),
                     MorphFilterChipOption<String>(value: 'EXPENSE', label: '支出'),
                     MorphFilterChipOption<String>(value: 'INCOME', label: '收入'),
-                    MorphFilterChipOption<String>(
-                      value: 'PENDING_HOLD',
-                      label: '待清算',
-                    ),
                   ],
                   onSelected: (next) {
                     setState(() {
-                      final involvesPending =
-                          _typeFilter == 'PENDING_HOLD' ||
-                              next == 'PENDING_HOLD';
                       _typeFilter = next;
-                      if (involvesPending) {
-                        _monthGroupExpanded.clear();
-                        _dateGroupExpanded.clear();
-                      }
                     });
                   },
                   trailing: _targetFilter != 'ALL'
@@ -651,23 +622,6 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                               !isMonthExpanded;
                         });
                       },
-                      badge: entry.pendingHoldCount > 0
-                          ? LedgerBadge(
-                              key: ValueKey<String>(
-                                'month_pending_badge_${entry.monthKey}',
-                              ),
-                              label: '待清算 ${entry.pendingHoldCount}',
-                              backgroundColor: holdBg,
-                              foregroundColor: holdFg,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              fontFeatures: tabularFigures,
-                            )
-                          : null,
                     ),
                   );
                 }
@@ -691,32 +645,15 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                           _dateGroupExpanded[entry.dateStr] = !isExpanded;
                         });
                       },
-                      header: Row(
-                        children: <Widget>[
-                          Flexible(
-                            child: Text(
-                              '$label · ${entry.txs.length} 笔',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: cs.onSurfaceVariant,
-                                fontFeatures: tabularFigures,
-                              ),
-                            ),
-                          ),
-                          if (entry.pendingHoldCount > 0) ...<Widget>[
-                            const SizedBox(width: 6),
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                color: Colors.amber.shade700,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                          ],
-                        ],
+                      header: Text(
+                        '$label · ${entry.txs.length} 笔',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurfaceVariant,
+                          fontFeatures: tabularFigures,
+                        ),
                       ),
                       trailing: Text(
                         '净支 ¥$netText',
@@ -749,7 +686,6 @@ class _TimelineAndRecurringTabState extends State<TimelineAndRecurringTab> {
                   },
                   onDelete: () => _softDeleteTransaction(context, tx),
                   onEdit: () => _openEditTransactionDialog(tx),
-                  onSettleFx: () => widget.onSettleFx(tx),
                   onRebindItem: (itemIdx, item) =>
                       _rebindTransactionItem(txId, itemIdx, item),
                 );
@@ -769,7 +705,6 @@ class _MonthGroup {
   int expenseCents = 0;
   int incomeCents = 0;
   int discountCents = 0;
-  int pendingHoldCount = 0;
   final List<_DateGroup> dateGroups = <_DateGroup>[];
   final Map<String, int> dateIndexByKey = <String, int>{};
 }
@@ -779,13 +714,11 @@ class _DateGroup {
     required this.dateStr,
     required this.txs,
     required this.netExpenseCents,
-    required this.pendingHoldCount,
   });
 
   final String dateStr;
   final List<Map<String, dynamic>> txs;
   int netExpenseCents;
-  int pendingHoldCount;
 }
 
 const List<String> _weekdaysZh = <String>[

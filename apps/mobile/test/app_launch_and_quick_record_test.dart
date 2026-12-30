@@ -5,7 +5,6 @@ import 'package:geek_ledger_mobile/src/overview/daily_allowance_card.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
     show
-        MorphAlertDialog,
         MorphComposerTray,
         MorphDialogErrorBanner,
         MorphFloatingComposer,
@@ -27,7 +26,6 @@ void main() {
     // Zero initial default data
     expect(engine.budgetPools, isEmpty);
     expect(engine.monthlyBudgets, isEmpty);
-    expect(engine.categories, isEmpty);
     expect(engine.projectTags, isEmpty);
     expect(engine.recurringRules, isEmpty);
     expect(engine.transactions, isEmpty);
@@ -130,8 +128,7 @@ void main() {
     expect(find.text('实时拆单沙盒'), findsNothing);
     expect(find.text('点击商品名设 * 主商品，点击池子改绑'), findsNothing);
 
-    // Scheme B operator bar: uniform basic keys + $ + #标签, zero compound keys,
-    // and contextual 冻结 hidden until FX context is entered.
+    // Scheme B operator bar: uniform basic keys + #标签, zero compound keys or FX keys.
     expect(find.text('-='), findsNothing);
     expect(find.text('*='), findsNothing);
     expect(find.text('+='), findsNothing);
@@ -139,7 +136,7 @@ void main() {
     expect(find.descendant(of: trayFinder, matching: find.text('-')), findsOneWidget);
     expect(find.descendant(of: trayFinder, matching: find.text('*')), findsOneWidget);
     expect(find.descendant(of: trayFinder, matching: find.text('=')), findsOneWidget);
-    expect(find.descendant(of: trayFinder, matching: find.text('\$')), findsOneWidget);
+    expect(find.descendant(of: trayFinder, matching: find.text('\$')), findsNothing);
     expect(find.descendant(of: trayFinder, matching: find.text('#标签')), findsOneWidget);
     expect(find.descendant(of: trayFinder, matching: find.text('冻结')), findsNothing);
     await tester.tap(find.descendant(of: trayFinder, matching: find.text('-')));
@@ -189,70 +186,28 @@ void main() {
   });
 
   testWidgets(
-      'Mastercard FX pre-auth hold shows pending banner and settles via SettleFxDialog on clean engine',
+      'Pure-CNY composer records foreign currency note text as plain CNY expense without FX hold',
       (WidgetTester tester) async {
-    // Contextual FX '冻结' key appears on narrow 360x800 viewport without overflow
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 3.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+    await setPhoneViewport(tester);
     final engine = FlutterLedgerEngine();
     await tester.pumpWidget(GeekLedgerApp(engine: engine));
     await tester.pumpAndSettle();
 
     final composerFinder = find.byType(MorphFloatingComposer);
-    final trayFinder = find.byType(MorphComposerTray);
     await tester.tap(composerFinder);
     await tester.pumpAndSettle();
-    expect(find.descendant(of: trayFinder, matching: find.text('冻结')), findsNothing);
-    await tester.tap(find.descendant(of: trayFinder, matching: find.text('\$')));
+    await tester.enterText(composerFinder, 'GooglePlay订阅 31.25');
     await tester.pumpAndSettle();
-    expect(find.descendant(of: trayFinder, matching: find.text('冻结')), findsOneWidget);
-    await tester.tap(find.descendant(of: trayFinder, matching: find.text('冻结')));
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<MorphFloatingComposer>(composerFinder).controller!.text,
-      '\$冻结',
-    );
-    expect(tester.takeException(), isNull);
-
-    await tester.enterText(composerFinder, '4.32 USD GooglePlay 冻结');
-    await tester.pumpAndSettle();
-
-    expect(
-      find.descendant(
-        of: find.byType(MorphComposerTray),
-        matching: find.textContaining('已识别外币消费 (USD 4.32)'),
-      ),
-      findsOneWidget,
-    );
     await tester.tap(find.byTooltip('立即入账'));
     await tester.pumpAndSettle();
 
-    expect(
-      find.text('有 1 笔外币待清算（点击快速输入银行实付解冻）'),
-      findsOneWidget,
-    );
-
-    await tester.tap(find.text('清算'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('万事达外币预授权清算'), findsOneWidget);
-    final dialogField = find
-        .descendant(
-          of: find.byType(MorphAlertDialog),
-          matching: find.byType(TextField),
-        )
-        .first;
-    await tester.enterText(dialogField, '31.25');
-    await tester.tap(find.text('确认入账'));
-    await tester.pumpAndSettle();
-
-    expect(
-      find.text('有 1 笔外币待清算（点击快速输入银行实付解冻）'),
-      findsNothing,
-    );
-    expect(engine.getPendingFxTransactions(), isEmpty);
+    expect(engine.transactions.length, 1);
+    final h = engine.transactions.first['header'] as Map<String, dynamic>;
+    expect(h['total_gross'], '31.25');
+    expect(h['discount'], '0.00');
+    expect(h['total_net'], '31.25');
+    expect(h.containsKey('settlement_status'), isFalse);
+    expect(h.containsKey('original_currency'), isFalse);
   });
 
   testWidgets(
@@ -266,7 +221,7 @@ void main() {
     // Tapping + opens pure VisualRecordForm directly with no mode switcher
     await tester.tap(find.byTooltip('记一笔'));
     await tester.pumpAndSettle();
-    expect(find.text('交易金额'), findsOneWidget);
+    expect(find.text('交易金额 (CNY)'), findsOneWidget);
     expect(find.text('极速算式'), findsNothing);
     expect(find.text('可视化表单'), findsNothing);
 

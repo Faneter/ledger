@@ -35,14 +35,11 @@ Map<String, dynamic> _statusFor(
 }
 
 void main() {
-  group('Monthly budget rollover preservation', () {
+  group('Dynamic month-chain budget rollover (v2)', () {
     test(
-        'editing baseAllocation in a rolled-over month preserves rollover_from_prev and cascades forward',
+        'editing baseAllocation in 2026-12 preserves derived rollover_from_prev and propagates to 2027-01',
         () {
       final engine = _createNovEngine();
-
-      expect(engine.ensureAutoRolloverForMonth('2026-12'), isTrue);
-      expect(engine.ensureAutoRolloverForMonth('2027-01'), isTrue);
 
       final decBefore = _statusFor(engine, '2026-12', 'POOL_DAILY');
       expect(decBefore['base_allocation'], '500.00');
@@ -52,7 +49,6 @@ void main() {
       final janBefore = _statusFor(engine, '2027-01', 'POOL_DAILY');
       expect(janBefore['rollover_from_prev'], '880.00');
 
-      // Edit December's base allocation without passing rolloverFromPrev
       engine.setMonthlyBudget(
         yearMonth: '2026-12',
         poolId: 'POOL_DAILY',
@@ -69,10 +65,51 @@ void main() {
     });
 
     test(
+        'backdated transaction add, edit, and delete in 2026-11 immediately update 2026-12 and 2027-01',
+        () {
+      final engine = _createNovEngine();
+      final tx = engine.recordManualTransaction(
+        amount: '80.00',
+        budgetPoolId: 'POOL_DAILY',
+        merchantOrNote: '补记午餐',
+        txDate: '2026-11-20',
+      );
+      final txId = (tx['header'] as Map<String, dynamic>)['id'] as String;
+
+      expect(
+        _statusFor(engine, '2026-12', 'POOL_DAILY')['rollover_from_prev'],
+        '300.00',
+      );
+      expect(
+        _statusFor(engine, '2027-01', 'POOL_DAILY')['rollover_from_prev'],
+        '800.00',
+      );
+
+      engine.updateTransaction(txId, <String, dynamic>{'total_gross': '100.00'});
+      expect(
+        _statusFor(engine, '2026-12', 'POOL_DAILY')['rollover_from_prev'],
+        '280.00',
+      );
+      expect(
+        _statusFor(engine, '2027-01', 'POOL_DAILY')['rollover_from_prev'],
+        '780.00',
+      );
+
+      engine.deleteTransaction(txId);
+      expect(
+        _statusFor(engine, '2026-12', 'POOL_DAILY')['rollover_from_prev'],
+        '380.00',
+      );
+      expect(
+        _statusFor(engine, '2027-01', 'POOL_DAILY')['rollover_from_prev'],
+        '880.00',
+      );
+    });
+
+    test(
         'creating a new pool in a new month starts at 0.00 rollover without disturbing existing pools',
         () {
       final engine = _createNovEngine();
-      engine.ensureAutoRolloverForMonth('2026-12');
 
       engine.upsertBudgetPool(
         id: 'POOL_NEW',
@@ -97,28 +134,10 @@ void main() {
       expect(dailyDec['total_available_budget'], '880.00');
     });
 
-    test('explicitly passing rolloverFromPrev applies the override', () {
-      final engine = _createNovEngine();
-      engine.ensureAutoRolloverForMonth('2026-12');
-
-      engine.setMonthlyBudget(
-        yearMonth: '2026-12',
-        poolId: 'POOL_DAILY',
-        baseAllocation: '550.00',
-        rolloverFromPrev: '100.00',
-      );
-
-      final dec = _statusFor(engine, '2026-12', 'POOL_DAILY');
-      expect(dec['base_allocation'], '550.00');
-      expect(dec['rollover_from_prev'], '100.00');
-      expect(dec['total_available_budget'], '650.00');
-    });
-
     test(
-        'changing rolloverStrategy via upsertBudgetPool recomputes existing next-month rollover',
+        'changing rolloverStrategy between RESET and ACCUMULATE updates derived rollover immediately',
         () {
       final engine = _createNovEngine();
-      engine.ensureAutoRolloverForMonth('2026-12');
       expect(
         _statusFor(engine, '2026-12', 'POOL_DAILY')['rollover_from_prev'],
         '380.00',
@@ -139,33 +158,6 @@ void main() {
       final accDec = _statusFor(engine, '2026-12', 'POOL_DAILY');
       expect(accDec['rollover_from_prev'], '380.00');
       expect(accDec['total_available_budget'], '880.00');
-    });
-
-    test(
-        'ensureAutoRolloverForMonth repairs a wiped rollover_from_prev row and is idempotent afterwards',
-        () {
-      final engine = _createNovEngine();
-      engine.ensureAutoRolloverForMonth('2026-12');
-
-      // Simulate legacy bug where rollover_from_prev was wiped to 0.00
-      engine.setMonthlyBudget(
-        yearMonth: '2026-12',
-        poolId: 'POOL_DAILY',
-        baseAllocation: '500.00',
-        rolloverFromPrev: '0.00',
-      );
-      expect(
-        _statusFor(engine, '2026-12', 'POOL_DAILY')['total_available_budget'],
-        '500.00',
-      );
-
-      expect(engine.ensureAutoRolloverForMonth('2026-12'), isTrue);
-      final repaired = _statusFor(engine, '2026-12', 'POOL_DAILY');
-      expect(repaired['rollover_from_prev'], '380.00');
-      expect(repaired['total_available_budget'], '880.00');
-
-      // Second call makes no changes
-      expect(engine.ensureAutoRolloverForMonth('2026-12'), isFalse);
     });
   });
 }

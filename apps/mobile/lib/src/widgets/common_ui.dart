@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show MorphOptionItem, MorphPill, MorphPillSize, MorphSelectField;
+    show MorphPill, MorphPillSize;
 
 /// Compact rounded badge/pill shared across timeline, budgets, and preview cards.
 class LedgerBadge extends StatelessWidget {
@@ -78,41 +78,6 @@ class AccessibleProgressBar extends StatelessWidget {
           backgroundColor: backgroundColor,
         ),
       ),
-    );
-  }
-}
-
-/// Shared currency dropdown field for FX rules and visual transaction entry.
-class CurrencyDropdownField extends StatelessWidget {
-  const CurrencyDropdownField({
-    super.key,
-    required this.value,
-    required this.currencies,
-    required this.onChanged,
-    this.labelText = '币种',
-  });
-
-  final String value;
-  final List<String> currencies;
-  final ValueChanged<String?> onChanged;
-  final String labelText;
-
-  @override
-  Widget build(BuildContext context) {
-    return MorphSelectField<String>(
-      selectedValue: value,
-      sheetTitle: '选择$labelText',
-      tooltip: labelText,
-      semanticLabel: '$labelText: $value',
-      options: currencies
-          .map(
-            (code) => MorphOptionItem<String>(
-              value: code,
-              label: code,
-            ),
-          )
-          .toList(),
-      onChanged: onChanged,
     );
   }
 }

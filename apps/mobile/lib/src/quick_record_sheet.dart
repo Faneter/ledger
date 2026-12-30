@@ -44,15 +44,10 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
   late String _txDate;
   String? _errorMsg;
 
-  // Visual mode state
   String _txType = 'EXPENSE';
   final TextEditingController _amountCtrl = TextEditingController();
   final TextEditingController _discountCtrl = TextEditingController();
   final TextEditingController _noteCtrl = TextEditingController();
-  final TextEditingController _holdCnyCtrl = TextEditingController();
-  late final TextEditingController _fxHoldPctCtrl;
-  late final TextEditingController _fxCashbackPctCtrl;
-  String _currency = 'CNY';
   String _targetType = 'NONE';
   String _targetId = '';
 
@@ -60,17 +55,6 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
   void initState() {
     super.initState();
     _txDate = getLocalTodayDateStr();
-    _fxHoldPctCtrl = TextEditingController(
-      text: decimalRateToPercentText(
-        widget.engine.settings['fx_default_hold_ratio'] ?? '1.020',
-        decimals: 1,
-      ),
-    );
-    _fxCashbackPctCtrl = TextEditingController(
-      text: decimalRateToPercentText(
-        widget.engine.settings['fx_default_cashback_rate'] ?? '0.0100',
-      ),
-    );
     if (widget.engine.budgetPools.isNotEmpty) {
       final daily = widget.engine.budgetPools
           .where((p) => p['id'] == 'POOL_DAILY')
@@ -80,9 +64,7 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
           ? daily.first['id']
           : widget.engine.budgetPools.first['id']) as String;
     } else {
-      final activeTags = widget.engine.projectTags
-          .where((t) => t['is_active'] != false)
-          .toList();
+      final activeTags = widget.engine.getActiveProjectTags();
       if (activeTags.isNotEmpty) {
         _targetType = 'PROJECT';
         _targetId = activeTags.first['id'] as String;
@@ -95,9 +77,6 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
     _amountCtrl.dispose();
     _discountCtrl.dispose();
     _noteCtrl.dispose();
-    _holdCnyCtrl.dispose();
-    _fxHoldPctCtrl.dispose();
-    _fxCashbackPctCtrl.dispose();
     super.dispose();
   }
 
@@ -150,10 +129,6 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
         poolId = _targetId;
       }
 
-      final holdRatioPct = double.tryParse(_fxHoldPctCtrl.text.trim()) ?? 102.0;
-      final cashbackPct =
-          double.tryParse(_fxCashbackPctCtrl.text.trim()) ?? 1.0;
-
       final tx = widget.engine.recordManualTransaction(
         txType: _txType,
         txDate: _txDate,
@@ -164,12 +139,6 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
         budgetPoolId: poolId,
         projectTagId: tagId,
         merchantOrNote: note,
-        currency: _txType == 'EXPENSE' ? _currency : 'CNY',
-        holdAmountCny: _holdCnyCtrl.text.trim().isNotEmpty
-            ? _holdCnyCtrl.text.trim()
-            : null,
-        fxHoldRatio: (holdRatioPct / 100).toStringAsFixed(3),
-        fxCashbackRate: (cashbackPct / 100).toStringAsFixed(4),
       );
       Navigator.of(context).pop(tx);
     } catch (e) {
@@ -195,14 +164,10 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
       body: VisualRecordForm(
         engine: widget.engine,
         txType: _txType,
-        currency: _currency,
         targetType: _targetType,
         targetId: _targetId,
         amountCtrl: _amountCtrl,
         discountCtrl: _discountCtrl,
-        holdCnyCtrl: _holdCnyCtrl,
-        fxHoldPctCtrl: _fxHoldPctCtrl,
-        fxCashbackPctCtrl: _fxCashbackPctCtrl,
         noteCtrl: _noteCtrl,
         onTxTypeChanged: (next) {
           setState(() {
@@ -210,7 +175,6 @@ class _QuickRecordSheetState extends State<QuickRecordSheet> {
             _errorMsg = null;
           });
         },
-        onCurrencyChanged: (next) => setState(() => _currency = next),
         onTargetChanged: (type, id) {
           setState(() {
             _targetType = type;

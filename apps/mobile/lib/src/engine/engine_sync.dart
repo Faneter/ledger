@@ -20,8 +20,14 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
   ) {
     final safe = <Map<String, dynamic>>[];
     for (final raw in ops) {
-      if (raw['entity_type'] == 'VOUCHER') continue;
-      if (raw['entity_type'] == 'TRANSACTION' && raw['op_type'] != 'DELETE') {
+      final et = raw['entity_type'];
+      if (et == 'CATEGORY' ||
+          et == 'VOUCHER' ||
+          et == 'ACCOUNT' ||
+          et == 'FIXED_ASSET') {
+        continue;
+      }
+      if (et == 'TRANSACTION' && raw['op_type'] != 'DELETE') {
         try {
           final decoded = jsonDecode(raw['payload_json'] as String);
           if (decoded is Map) {
@@ -32,8 +38,29 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
             if (header != null && txType != 'EXPENSE' && txType != 'INCOME') {
               continue;
             }
-            if (header != null && header.containsKey('applied_voucher_id')) {
+            if (header != null) {
+              if (!header.containsKey('discount') ||
+                  header.containsKey('platform_discount')) {
+                final g = _FixedMath.toCents(
+                  _bridge,
+                  (header['total_gross'] as Object?) ?? '0.00',
+                );
+                final n = _FixedMath.toCents(
+                  _bridge,
+                  (header['total_net'] as Object?) ?? '0.00',
+                );
+                header['discount'] = _FixedMath.fromCents(g - n);
+              }
               header.remove('applied_voucher_id');
+              header.remove('platform_discount');
+              header.remove('payment_discount');
+              header.remove('original_currency');
+              header.remove('original_amount');
+              header.remove('exchange_rate');
+              header.remove('settlement_status');
+              header.remove('hold_amount_cny');
+              header.remove('fx_cashback_rate');
+              header.remove('settled_at');
               final clone = Map<String, dynamic>.from(raw);
               final nextPayload = Map<String, dynamic>.from(decoded);
               nextPayload['header'] = header;
@@ -119,8 +146,10 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
           }
         }
         break;
+      case 'CATEGORY':
       case 'VOUCHER':
-        // Legacy voucher oplogs are ignored.
+      case 'ACCOUNT':
+      case 'FIXED_ASSET':
         break;
       case 'MONTHLY_BUDGET':
         final idx = monthlyBudgets.indexWhere(
@@ -317,7 +346,7 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
         conflicts = (data['conflicts'] as List<dynamic>)
             .whereType<Map<dynamic, dynamic>>()
             .map((e) => Map<String, dynamic>.from(e))
-            .where((c) => c['conflict_type'] != 'VOUCHER_DOUBLE_SPEND')
+            .where((c) => c['conflict_type'] == 'CONCURRENT_TX_EDIT')
             .toList();
       }
       syncedOplogCount = syncOplog.length;
@@ -410,7 +439,7 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
         conflicts = (data['conflicts'] as List<dynamic>)
             .whereType<Map<dynamic, dynamic>>()
             .map((e) => Map<String, dynamic>.from(e))
-            .where((c) => c['conflict_type'] != 'VOUCHER_DOUBLE_SPEND')
+            .where((c) => c['conflict_type'] == 'CONCURRENT_TX_EDIT')
             .toList();
       }
       syncedOplogCount = syncOplog.length;

@@ -27,16 +27,6 @@ typedef JsonHttpPost = Future<Map<String, dynamic>> Function(
   Map<String, String>? headers,
 });
 
-/// Default FX rates matching `packages/core/src/types.ts` & `DEFAULT_FX_RATES`.
-const Map<String, String> defaultFxRates = <String, String>{
-  'CNY': '1.000000',
-  'USD': '7.200000',
-  'EUR': '7.800000',
-  'JPY': '0.048000',
-  'GBP': '9.100000',
-  'HKD': '0.920000',
-};
-
 /// Returns today's date string (`YYYY-MM-DD`) in local timezone.
 String getLocalTodayDateStr([DateTime? now]) {
   final d = now ?? DateTime.now();
@@ -46,9 +36,37 @@ String getLocalTodayDateStr([DateTime? now]) {
   return '$y-$m-$day';
 }
 
-/// Stateful Flutter/Dart offline ledger engine synchronized with Web (`LocalLedgerEngine`)
-/// and Server (`LedgerRepository`), delegating all core domain calculations to
-/// Rust Core Engine (`packages/core-rs`) over `dart:ffi`.
+/// Normalizes and validates a `YYYY-MM-DD` (zero-padded) calendar date string.
+/// Returns `null` for null/empty strings. Throws [ArgumentError] on invalid format/date.
+String? normalizeStrictIsoDate(String? raw, {bool throwOnInvalid = true}) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  final match = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$').firstMatch(trimmed);
+  if (match == null) {
+    if (throwOnInvalid) {
+      throw ArgumentError('日期格式无效，应为 YYYY-MM-DD：$trimmed');
+    }
+    return null;
+  }
+  final y = int.parse(match.group(1)!);
+  final m = int.parse(match.group(2)!);
+  final d = int.parse(match.group(3)!);
+  if (m < 1 || m > 12) {
+    if (throwOnInvalid) throw ArgumentError('日期月份无效：$trimmed');
+    return null;
+  }
+  final maxDay = DateTime(y, m + 1, 0).day;
+  if (d < 1 || d > maxDay) {
+    if (throwOnInvalid) throw ArgumentError('日期天数无效：$trimmed');
+    return null;
+  }
+  return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+}
+
+/// Stateful Flutter/Dart offline ledger engine (v2: pure CNY, category-free,
+/// unified `discount`, dynamic derived rollover), delegating core domain math
+/// to Rust Core Engine (`packages/core-rs`) over `dart:ffi`.
 class FlutterLedgerEngine extends _LedgerEngineBase
     with
         _LedgerEnginePersistenceMixin,

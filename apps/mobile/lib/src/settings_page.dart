@@ -51,8 +51,6 @@ class _SettingsPageState extends State<SettingsPage> {
   final GlobalKey _syncSectionKey = GlobalKey();
   late final TextEditingController _serverUrlCtrl;
   late final TextEditingController _apiKeyCtrl;
-  late final TextEditingController _holdPctCtrl;
-  late final TextEditingController _cashbackPctCtrl;
 
   String? _syncFeedback;
   bool _syncFeedbackIsError = false;
@@ -63,17 +61,6 @@ class _SettingsPageState extends State<SettingsPage> {
     super.initState();
     _serverUrlCtrl = TextEditingController(text: widget.engine.serverUrl);
     _apiKeyCtrl = TextEditingController(text: widget.engine.serverApiKey);
-    _holdPctCtrl = TextEditingController(
-      text: decimalRateToPercentText(
-        widget.engine.settings['fx_default_hold_ratio'] ?? '1.020',
-        decimals: 1,
-      ),
-    );
-    _cashbackPctCtrl = TextEditingController(
-      text: decimalRateToPercentText(
-        widget.engine.settings['fx_default_cashback_rate'] ?? '0.0100',
-      ),
-    );
 
     if (widget.focusSyncSection) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -98,8 +85,6 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     _serverUrlCtrl.dispose();
     _apiKeyCtrl.dispose();
-    _holdPctCtrl.dispose();
-    _cashbackPctCtrl.dispose();
     super.dispose();
   }
 
@@ -306,21 +291,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  void _saveFxSettings() {
-    final holdPct = double.tryParse(_holdPctCtrl.text.trim()) ?? 102.0;
-    final cbPct = double.tryParse(_cashbackPctCtrl.text.trim()) ?? 1.0;
-    widget.engine.updateFxSettings(
-      defaultHoldRatio: (holdPct / 100).toStringAsFixed(3),
-      defaultCashbackRate: (cbPct / 100).toStringAsFixed(4),
-    );
-    widget.onEngineChanged();
-    showLedgerSnackBar(
-      context,
-      '外币默认参数已更新',
-      tone: MorphToastTone.success,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final engine = widget.engine;
@@ -353,16 +323,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
           const SizedBox(height: 20),
 
-          // 2. 外币默认参数（从 Tab 3 迁移至此）
-          FxSettingsSection(
-            holdPctCtrl: _holdPctCtrl,
-            cashbackPctCtrl: _cashbackPctCtrl,
-            onSave: _saveFxSettings,
-          ),
-
-          const SizedBox(height: 20),
-
-          // 3. 云同步与服务器设置
+          // 2. 云同步与服务器设置
           CloudSyncSection(
             sectionKey: _syncSectionKey,
             engine: engine,

@@ -36,6 +36,7 @@ void main() {
                 : <Map<String, dynamic>>[
                     <String, dynamic>{
                       'id': 'cf_1',
+                      'conflict_type': 'CONCURRENT_TX_EDIT',
                       'entity_type': 'TRANSACTION',
                       'entity_id': 'tx_remote_1',
                       'status': 'PENDING',
@@ -367,7 +368,16 @@ void main() {
       isFalse,
     );
     expect(engine.syncOplog.any((op) => op['entity_type'] == 'VOUCHER'), isFalse);
-    expect(engine.settings['fx_default_hold_ratio'], '1.030');
+    expect(engine.settings.containsKey('fx_default_hold_ratio'), isFalse);
+    expect(
+      (engine.transactions.first['header'] as Map<String, dynamic>)['discount'],
+      '2.50',
+    );
+    expect(
+      (engine.transactions.first['header'] as Map<String, dynamic>)
+          .containsKey('platform_discount'),
+      isFalse,
+    );
 
     await tester.tap(find.text('流水与周期'));
     await tester.pumpAndSettle();

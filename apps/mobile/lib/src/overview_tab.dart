@@ -2,16 +2,10 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:morph_ui/morph_ui.dart'
-    show
-        MorphChromeInsetsScope,
-        MorphNavScope,
-        MorphSheetScaffold,
-        MorphToastTone,
-        showMorphBottomSheet;
+    show MorphChromeInsetsScope, MorphNavScope, MorphToastTone;
 
 import 'ledger_engine.dart';
 import 'overview/daily_allowance_card.dart';
-import 'overview/pool_water_card.dart' show PendingFxBanner;
 import 'ui_helpers.dart';
 
 class OverviewTab extends StatelessWidget {
@@ -19,7 +13,6 @@ class OverviewTab extends StatelessWidget {
     super.key,
     required this.engine,
     required this.selectedMonth,
-    required this.onSettleFx,
     required this.onPullSync,
     required this.onEngineChanged,
     this.scrollController,
@@ -27,98 +20,15 @@ class OverviewTab extends StatelessWidget {
 
   final FlutterLedgerEngine engine;
   final String selectedMonth;
-  final Future<void> Function(Map<String, dynamic> tx) onSettleFx;
   final Future<void> Function() onPullSync;
   final VoidCallback onEngineChanged;
   final ScrollController? scrollController;
-
-  void _showPendingHoldSheet(
-    BuildContext context,
-    List<Map<String, dynamic>> holdTxs,
-  ) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    showMorphBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => MorphSheetScaffold(
-        title: '本月待清算外币预授权 (${holdTxs.length})',
-        contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-        body: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            for (final tx in holdTxs)
-              Builder(
-                builder: (_) {
-                  final h = tx['header'] as Map<String, dynamic>;
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    decoration: BoxDecoration(
-                      color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                (h['merchant_or_note'] as String?) ?? '',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${h['original_currency']} ${h['original_amount']} · 冻结 ¥${h['hold_amount_cny']}',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: cs.onSurfaceVariant,
-                                  fontFeatures: const <FontFeature>[
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton.tonal(
-                          onPressed: () {
-                            Navigator.of(ctx).pop();
-                            onSettleFx(tx);
-                          },
-                          child: const Text('去清算'),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final todayMetrics = engine.getOverviewTodayMetrics(selectedMonth);
-    final pendingFxTxs = engine.getPendingFxTransactions();
     final pendingRules = engine.getPendingRecurringRules(selectedMonth);
-    final monthPendingFxTxs = pendingFxTxs.where((tx) {
-      final h = tx['header'] as Map<String, dynamic>;
-      final txDate = (h['tx_date'] as String?) ?? '';
-      return txDate.startsWith(selectedMonth);
-    }).toList();
 
     final totalMonthBudgetText =
         (todayMetrics['totalMonthlyBudget'] as String?) ?? '0.00';
@@ -148,8 +58,6 @@ class OverviewTab extends StatelessWidget {
         (todayMetrics['todayDailyPoolRemaining'] as String?) ?? '0.00';
     final dailyPoolSavedText =
         (todayMetrics['todayDailyPoolSaved'] as String?) ?? '0.00';
-    final pendingHoldTotalText =
-        (todayMetrics['monthlyPendingHoldTotal'] as String?) ?? '0.00';
 
     final hPad = math.max(16.0, (MediaQuery.sizeOf(context).width - 760) / 2);
 
@@ -166,22 +74,15 @@ class OverviewTab extends StatelessWidget {
           MorphNavScope.bottomPaddingOf(context, extra: 24),
         ),
         children: <Widget>[
-          // 1. Dynamic Pending Banner: Foreign Currency Pre-Auth Holds
-          if (pendingFxTxs.isNotEmpty) ...<Widget>[
-            PendingFxBanner(
-              pendingFxTxs: pendingFxTxs,
-              onSettleFx: onSettleFx,
-            ),
-            const SizedBox(height: 10),
-          ],
-
-          // 2. Dynamic Pending Banner: Recurring Rules due (swipe left to dismiss, tap to record)
+          // Dynamic Pending Banner: Recurring Rules due (swipe left to dismiss for this month)
           if (pendingRules.isNotEmpty) ...<Widget>[
             for (final rule in pendingRules)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Dismissible(
-                  key: ValueKey<String>('pending_rule_${rule['id']}'),
+                  key: ValueKey<String>(
+                    'pending_rule_${selectedMonth}_${rule['id']}',
+                  ),
                   direction: DismissDirection.endToStart,
                   background: Container(
                     alignment: Alignment.centerRight,
@@ -190,10 +91,13 @@ class OverviewTab extends StatelessWidget {
                       color: cs.surfaceContainerHighest,
                       borderRadius: BorderRadius.circular(14),
                     ),
-                    child: const Text('左滑忽略'),
+                    child: const Text('左滑忽略本月'),
                   ),
                   onDismissed: (_) {
-                    engine.dismissRecurringRule(rule['id'] as int);
+                    engine.dismissRecurringRule(
+                      rule['id'] as int,
+                      selectedMonth,
+                    );
                     onEngineChanged();
                   },
                   child: Container(
@@ -226,7 +130,7 @@ class OverviewTab extends StatelessWidget {
                                 ),
                               ),
                               Text(
-                                '每月 ${rule['trigger_day']} 日 · ${rule['currency']} ${rule['amount']} (左滑忽略)',
+                                '${rule['cron_cycle'] == 'YEARLY' ? '每年' : '每月'} ${rule['trigger_day']} 日 · ¥${rule['amount']} (左滑忽略本月)',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: cs.onSecondaryContainer
@@ -258,7 +162,7 @@ class OverviewTab extends StatelessWidget {
               ),
           ],
 
-          // 3. Top Hero Stacked Dual Cards: Monthly Overview + Today Decision
+          // Top Hero Stacked Dual Cards: Monthly Overview + Today Decision
           DailyAllowanceCard(
             dailyAvailableAmount:
                 (todayMetrics['dailyAllowance'] as String?) ?? '0.00',
@@ -290,19 +194,6 @@ class OverviewTab extends StatelessWidget {
             hasMonthlyRollover: todayMetrics['hasMonthlyRollover'] == true,
             monthlyRemainingPercent:
                 (todayMetrics['monthlyRemainingPercent'] as num?)?.toDouble(),
-            monthlyVoucherSavedText:
-                (todayMetrics['monthlyVoucherSaved'] as String?) ?? '0.00',
-            monthlyOrderDiscountSavedText:
-                (todayMetrics['monthlyOrderDiscountSaved'] as String?) ??
-                    '0.00',
-            monthlyPendingHoldTotal:
-                double.tryParse(pendingHoldTotalText) ?? 0.0,
-            monthlyPendingHoldTotalText: pendingHoldTotalText,
-            monthlyPendingHoldCount:
-                (todayMetrics['monthlyPendingHoldCount'] as num?)?.toInt() ?? 0,
-            onTapPendingHold: monthPendingFxTxs.isNotEmpty
-                ? () => _showPendingHoldSheet(context, monthPendingFxTxs)
-                : null,
             timeProgress: monthTimeProgress,
           ),
         ],

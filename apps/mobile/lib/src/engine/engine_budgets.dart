@@ -8,58 +8,47 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     bool? isMonthlyBudget,
     String? rolloverStrategy,
     String? description,
+    String? keywords,
     int? sortOrder,
   }) {
     final idx = budgetPools.indexWhere((p) => p['id'] == id);
-    final prevStrategy =
-        idx != -1 ? budgetPools[idx]['rollover_strategy'] as String? : null;
+    final safeType =
+        (poolType == 'FIXED' || poolType == 'DAILY' || poolType == 'FLEX' || poolType == 'EMERGENCY')
+            ? poolType
+            : null;
+    final safeRollover =
+        (rolloverStrategy == 'RESET' || rolloverStrategy == 'ACCUMULATE')
+            ? rolloverStrategy
+            : null;
+
     Map<String, dynamic> pool;
     if (idx != -1) {
       pool = budgetPools[idx];
       if (name != null) pool['name'] = name;
-      if (poolType != null) pool['pool_type'] = poolType;
+      if (safeType != null) pool['pool_type'] = safeType;
       if (isMonthlyBudget != null) pool['is_monthly_budget'] = isMonthlyBudget;
-      if (rolloverStrategy != null) {
-        pool['rollover_strategy'] = rolloverStrategy;
-      }
+      if (safeRollover != null) pool['rollover_strategy'] = safeRollover;
       if (description != null) pool['description'] = description;
+      if (keywords != null) pool['keywords'] = keywords;
       if (sortOrder != null) pool['sort_order'] = sortOrder;
     } else {
       pool = <String, dynamic>{
         'id': id,
         'name': name ?? id,
-        'pool_type': poolType ?? 'FLEX',
+        'pool_type': safeType ?? 'FLEX',
         'is_monthly_budget': isMonthlyBudget ?? true,
-        'rollover_strategy': rolloverStrategy ?? 'ACCUMULATE',
+        'rollover_strategy': safeRollover ?? 'ACCUMULATE',
         'description': description,
+        'keywords': keywords,
         'sort_order': sortOrder ?? 50,
       };
       budgetPools.add(pool);
     }
-    runBatch(() {
-      _appendOpLog('BUDGET_POOL', id, 'UPSERT', pool);
-      if (idx != -1 &&
-          rolloverStrategy != null &&
-          prevStrategy != null &&
-          prevStrategy != rolloverStrategy &&
-          monthlyBudgets.isNotEmpty) {
-        final months = monthlyBudgets
-            .map((b) => b['year_month'] as String?)
-            .whereType<String>()
-            .toSet()
-            .toList()
-          ..sort();
-        if (months.length >= 2) {
-          recomputeSubsequentRolloversFrom(months.first);
-        }
-      }
-    });
+    _appendOpLog('BUDGET_POOL', id, 'UPSERT', pool);
     return _cloneMap(pool);
   }
 
   void deleteBudgetPool(String poolId) {
-    final inCategories =
-        categories.any((c) => c['default_pool_id'] == poolId);
     final inItems = transactions.any((tx) {
       final h = tx['header'] as Map<String, dynamic>;
       if (h['is_deleted'] == true) return false;
@@ -68,8 +57,8 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
         (it) => (it as Map<String, dynamic>)['budget_pool_id'] == poolId,
       );
     });
-    if (inCategories || inItems) {
-      throw StateError('预算池正在被分类或交易使用，无法直接删除！请先重新分配相关交易。');
+    if (inItems) {
+      throw StateError('预算池正在被交易使用，无法直接删除！请先重新分配相关交易。');
     }
     budgetPools.removeWhere((p) => p['id'] == poolId);
     monthlyBudgets.removeWhere((b) => b['pool_id'] == poolId);
@@ -85,58 +74,29 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     required String yearMonth,
     required String poolId,
     required String baseAllocation,
-    String? rolloverFromPrev,
+    String? note,
   }) {
     final baseStr = _bridge.formatCny(baseAllocation);
-    final explicitRolloverStr =
-        rolloverFromPrev != null ? _bridge.formatCny(rolloverFromPrev) : null;
-    runBatch(() {
-      final idx = monthlyBudgets.indexWhere(
-        (b) => b['year_month'] == yearMonth && b['pool_id'] == poolId,
-      );
-      Map<String, dynamic> row;
-      if (idx != -1) {
-        row = monthlyBudgets[idx];
-        row['base_allocation'] = baseStr;
-        if (explicitRolloverStr != null) {
-          row['rollover_from_prev'] = explicitRolloverStr;
-        }
-      } else {
-        _monthlyBudgetSeq += 1;
-        row = <String, dynamic>{
-          'id': _monthlyBudgetSeq,
-          'year_month': yearMonth,
-          'pool_id': poolId,
-          'base_allocation': baseStr,
-          'rollover_from_prev': explicitRolloverStr ?? '0.00',
-          'reserved_fixed': '0.00',
-          'swept_to_fund': '0.00',
-          'note': null,
-        };
-        monthlyBudgets.add(row);
-      }
-      _appendOpLog('MONTHLY_BUDGET', '$yearMonth:$poolId', 'UPSERT', row);
-      if (explicitRolloverStr == null) {
-        final prevYm = _prevYearMonthStr(yearMonth);
-        if (monthlyBudgets.any((b) => b['year_month'] == prevYm)) {
-          executeMonthRollover(prevYm, yearMonth);
-        }
-      }
-      recomputeSubsequentRolloversFrom(yearMonth);
-    });
-  }
-
-  static String _prevYearMonthStr(String ym) {
-    final parts = ym.split('-');
-    if (parts.length != 2) return ym;
-    var y = int.tryParse(parts[0]) ?? 2026;
-    var m = int.tryParse(parts[1]) ?? 1;
-    m -= 1;
-    if (m < 1) {
-      m = 12;
-      y -= 1;
+    final idx = monthlyBudgets.indexWhere(
+      (b) => b['year_month'] == yearMonth && b['pool_id'] == poolId,
+    );
+    Map<String, dynamic> row;
+    if (idx != -1) {
+      row = monthlyBudgets[idx];
+      row['base_allocation'] = baseStr;
+      if (note != null) row['note'] = note;
+    } else {
+      _monthlyBudgetSeq += 1;
+      row = <String, dynamic>{
+        'id': _monthlyBudgetSeq,
+        'year_month': yearMonth,
+        'pool_id': poolId,
+        'base_allocation': baseStr,
+        'note': note,
+      };
+      monthlyBudgets.add(row);
     }
-    return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}';
+    _appendOpLog('MONTHLY_BUDGET', '$yearMonth:$poolId', 'UPSERT', row);
   }
 
   static String _nextYearMonthStr(String ym) {
@@ -152,121 +112,8 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}';
   }
 
-  static int _monthsBetween(String fromYm, String toYm) {
-    final fp = fromYm.split('-');
-    final tp = toYm.split('-');
-    if (fp.length != 2 || tp.length != 2) return 0;
-    final fy = int.tryParse(fp[0]);
-    final fm = int.tryParse(fp[1]);
-    final ty = int.tryParse(tp[0]);
-    final tm = int.tryParse(tp[1]);
-    if (fy == null || fm == null || ty == null || tm == null) return 0;
-    return (ty - fy) * 12 + (tm - fm);
-  }
-
-  /// Automatically performs sequential month-end balance rollover up to [targetYearMonth]
-  /// whenever earlier monthly budgets exist and intermediate months lack rolled-over entries.
-  bool ensureAutoRolloverForMonth(String targetYearMonth) {
-    if (budgetPools.isEmpty || monthlyBudgets.isEmpty) return false;
-    final priorMonths = monthlyBudgets
-        .map((b) => b['year_month'] as String?)
-        .whereType<String>()
-        .where((ym) => ym.compareTo(targetYearMonth) < 0)
-        .toSet()
-        .toList()
-      ..sort();
-    if (priorMonths.isEmpty) return false;
-
-    final latestPrior = priorMonths.last;
-    final gap = _monthsBetween(latestPrior, targetYearMonth);
-    if (gap <= 0 || gap > 24) return false;
-
-    var cur = latestPrior;
-    var changed = false;
-    runBatch(() {
-      while (cur.compareTo(targetYearMonth) < 0) {
-        final next = _nextYearMonthStr(cur);
-        final opCountBefore = syncOplog.length;
-        executeMonthRollover(cur, next);
-        if (syncOplog.length != opCountBefore) {
-          changed = true;
-        }
-        cur = next;
-      }
-    });
-    return changed;
-  }
-
-  /// Refreshes `rollover_from_prev` across contiguous existing later months whenever an
-  /// earlier month's budget allocation or transactions are modified.
-  @override
-  void recomputeSubsequentRolloversFrom(String sourceYearMonth) {
-    if (budgetPools.isEmpty || monthlyBudgets.isEmpty) return;
-    var cur = sourceYearMonth;
-    for (var step = 0; step < 24; step++) {
-      final next = _nextYearMonthStr(cur);
-      final hasNext = monthlyBudgets.any((b) => b['year_month'] == next);
-      if (!hasNext) break;
-      final hasCur = monthlyBudgets.any((b) => b['year_month'] == cur);
-      if (!hasCur) break;
-      executeMonthRollover(cur, next);
-      cur = next;
-    }
-  }
-
-  List<Map<String, dynamic>> executeMonthRollover(
-    String fromYearMonth,
-    String toYearMonth,
-  ) {
-    final fromStatus = getMonthlyBudgetStatus(fromYearMonth);
-    for (final pool in budgetPools) {
-      final poolId = pool['id'] as String;
-      final fromPoolRow = monthlyBudgets
-          .where((b) => b['year_month'] == fromYearMonth && b['pool_id'] == poolId)
-          .toList();
-      final statusRow = fromStatus.firstWhere((r) => r['pool_id'] == poolId);
-
-      final rollover = pool['rollover_strategy'] == 'ACCUMULATE'
-          ? statusRow['remaining_budget'] as String
-          : '0.00';
-
-      final existingIdx = monthlyBudgets.indexWhere(
-        (b) => b['year_month'] == toYearMonth && b['pool_id'] == poolId,
-      );
-      Map<String, dynamic> targetRow;
-      if (existingIdx != -1) {
-        targetRow = monthlyBudgets[existingIdx];
-        if (targetRow['rollover_from_prev'] == rollover) {
-          continue;
-        }
-        targetRow['rollover_from_prev'] = rollover;
-      } else {
-        _monthlyBudgetSeq += 1;
-        final baseAlloc = fromPoolRow.isNotEmpty
-            ? fromPoolRow.first['base_allocation'] as String
-            : '0.00';
-        targetRow = <String, dynamic>{
-          'id': _monthlyBudgetSeq,
-          'year_month': toYearMonth,
-          'pool_id': poolId,
-          'base_allocation': baseAlloc,
-          'rollover_from_prev': rollover,
-          'reserved_fixed': '0.00',
-          'swept_to_fund': '0.00',
-          'note': null,
-        };
-        monthlyBudgets.add(targetRow);
-      }
-      _appendOpLog(
-        'MONTHLY_BUDGET',
-        '$toYearMonth:$poolId',
-        'UPSERT',
-        targetRow,
-      );
-    }
-    return getMonthlyBudgetStatus(toYearMonth);
-  }
-
+  /// Dynamically derives monthly budget status & rollover chain from the earliest
+  /// configured `monthlyBudgets` month up to [yearMonth], matching `LedgerRepository`.
   List<Map<String, dynamic>> getMonthlyBudgetStatus(String yearMonth) {
     if (_cachedMonthlyVersion == _stateVersion) {
       final cached = _monthlyStatusCache[yearMonth];
@@ -282,28 +129,33 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
       ..sort(
         (a, b) => (a['id'] as String).compareTo(b['id'] as String),
       );
-
-    final mbByPool = <String, Map<String, dynamic>>{};
-    for (final b in monthlyBudgets) {
-      if (b['year_month'] == yearMonth) {
-        final pId = b['pool_id'] as String?;
-        if (pId != null) mbByPool[pId] = b;
-      }
-    }
     final monthlyPoolIds = <String>{
       for (final p in sortedPools)
         if (p['is_monthly_budget'] != false) p['id'] as String,
     };
 
-    final spentGrossByPool = <String, BigInt>{};
-    final savedDiscByPool = <String, BigInt>{};
-    final spentNetByPool = <String, BigInt>{};
+    final baseByKey = <String, BigInt>{};
+    String? earliestYm;
+    for (final b in monthlyBudgets) {
+      final ym = b['year_month'] as String?;
+      final pid = b['pool_id'] as String?;
+      if (ym == null || pid == null) continue;
+      baseByKey['$ym|$pid'] =
+          _FixedMath.toCents(_bridge, b['base_allocation'] as Object);
+      if (earliestYm == null || ym.compareTo(earliestYm) < 0) {
+        earliestYm = ym;
+      }
+    }
+
+    final spentGrossByKey = <String, BigInt>{};
+    final savedDiscByKey = <String, BigInt>{};
+    final spentNetByKey = <String, BigInt>{};
     for (final tx in transactions) {
       final h = tx['header'] as Map<String, dynamic>;
       if (h['is_deleted'] == true || h['tx_type'] != 'EXPENSE') continue;
       final txDate = (h['tx_date'] as String?) ?? '';
-      if (!txDate.startsWith(yearMonth)) continue;
-
+      if (txDate.length < 7) continue;
+      final ym = txDate.substring(0, 7);
       final items = tx['items'] as List<dynamic>;
       for (final rawItem in items) {
         final it = rawItem as Map<String, dynamic>;
@@ -312,55 +164,84 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
         if (it['project_tag_id'] != null && monthlyPoolIds.contains(poolId)) {
           continue;
         }
-        spentGrossByPool[poolId] = (spentGrossByPool[poolId] ?? BigInt.zero) +
+        final key = '$ym|$poolId';
+        spentGrossByKey[key] = (spentGrossByKey[key] ?? BigInt.zero) +
             _FixedMath.toCents(_bridge, it['item_gross'] as Object);
-        savedDiscByPool[poolId] = (savedDiscByPool[poolId] ?? BigInt.zero) +
+        savedDiscByKey[key] = (savedDiscByKey[key] ?? BigInt.zero) +
             _FixedMath.toCents(_bridge, it['allocated_discount'] as Object);
-        spentNetByPool[poolId] = (spentNetByPool[poolId] ?? BigInt.zero) +
+        spentNetByKey[key] = (spentNetByKey[key] ?? BigInt.zero) +
             _FixedMath.toCents(_bridge, it['item_net'] as Object);
       }
     }
 
     final rows = <Map<String, dynamic>>[];
-    for (final pool in sortedPools) {
-      final poolId = pool['id'] as String;
-      final mb = mbByPool[poolId];
+    if (earliestYm == null || yearMonth.compareTo(earliestYm) < 0) {
+      for (final pool in sortedPools) {
+        final poolId = pool['id'] as String;
+        final key = '$yearMonth|$poolId';
+        final spentGrossCents = spentGrossByKey[key] ?? BigInt.zero;
+        final savedDiscCents = savedDiscByKey[key] ?? BigInt.zero;
+        final spentNetCents = spentNetByKey[key] ?? BigInt.zero;
+        rows.add(<String, dynamic>{
+          'year_month': yearMonth,
+          'pool_id': poolId,
+          'pool_name': pool['name'],
+          'pool_type': pool['pool_type'],
+          'base_allocation': '0.00',
+          'rollover_from_prev': '0.00',
+          'total_available_budget': '0.00',
+          'spent_gross': _FixedMath.fromCents(spentGrossCents),
+          'total_saved_discount': _FixedMath.fromCents(savedDiscCents),
+          'spent_net': _FixedMath.fromCents(spentNetCents),
+          'remaining_budget': _FixedMath.fromCents(-spentNetCents),
+        });
+      }
+    } else {
+      final lastBase = <String, BigInt>{};
+      final prevRemaining = <String, BigInt>{};
+      var cur = earliestYm;
+      var steps = 0;
+      while (cur.compareTo(yearMonth) <= 0 && steps < 240) {
+        steps += 1;
+        final isFirst = cur == earliestYm;
+        for (final pool in sortedPools) {
+          final poolId = pool['id'] as String;
+          final key = '$cur|$poolId';
+          final baseCents =
+              baseByKey[key] ?? lastBase[poolId] ?? BigInt.zero;
+          lastBase[poolId] = baseCents;
 
-      final baseCents = mb != null
-          ? _FixedMath.toCents(_bridge, mb['base_allocation'] as Object)
-          : BigInt.zero;
-      final rolloverCents = mb != null
-          ? _FixedMath.toCents(_bridge, mb['rollover_from_prev'] as Object)
-          : BigInt.zero;
-      final reservedCents = mb != null
-          ? _FixedMath.toCents(_bridge, mb['reserved_fixed'] as Object)
-          : BigInt.zero;
-      final sweptCents = mb != null
-          ? _FixedMath.toCents(_bridge, mb['swept_to_fund'] as Object)
-          : BigInt.zero;
+          final rolloverCents =
+              (isFirst || pool['rollover_strategy'] == 'RESET')
+                  ? BigInt.zero
+                  : (prevRemaining[poolId] ?? BigInt.zero);
+          final totalAvailCents = baseCents + rolloverCents;
+          final spentGrossCents = spentGrossByKey[key] ?? BigInt.zero;
+          final savedDiscCents = savedDiscByKey[key] ?? BigInt.zero;
+          final spentNetCents = spentNetByKey[key] ?? BigInt.zero;
+          final remainingCents = totalAvailCents - spentNetCents;
+          prevRemaining[poolId] = remainingCents;
 
-      final spentGrossCents = spentGrossByPool[poolId] ?? BigInt.zero;
-      final savedDiscCents = savedDiscByPool[poolId] ?? BigInt.zero;
-      final spentNetCents = spentNetByPool[poolId] ?? BigInt.zero;
-
-      final totalAvailCents = baseCents + rolloverCents;
-      final remainingCents = totalAvailCents - sweptCents - spentNetCents;
-
-      rows.add(<String, dynamic>{
-        'year_month': yearMonth,
-        'pool_id': poolId,
-        'pool_name': pool['name'],
-        'pool_type': pool['pool_type'],
-        'base_allocation': _FixedMath.fromCents(baseCents),
-        'rollover_from_prev': _FixedMath.fromCents(rolloverCents),
-        'total_available_budget': _FixedMath.fromCents(totalAvailCents),
-        'reserved_fixed': _FixedMath.fromCents(reservedCents),
-        'spent_gross': _FixedMath.fromCents(spentGrossCents),
-        'total_saved_discount': _FixedMath.fromCents(savedDiscCents),
-        'spent_net': _FixedMath.fromCents(spentNetCents),
-        'remaining_budget': _FixedMath.fromCents(remainingCents),
-      });
+          if (cur == yearMonth) {
+            rows.add(<String, dynamic>{
+              'year_month': yearMonth,
+              'pool_id': poolId,
+              'pool_name': pool['name'],
+              'pool_type': pool['pool_type'],
+              'base_allocation': _FixedMath.fromCents(baseCents),
+              'rollover_from_prev': _FixedMath.fromCents(rolloverCents),
+              'total_available_budget': _FixedMath.fromCents(totalAvailCents),
+              'spent_gross': _FixedMath.fromCents(spentGrossCents),
+              'total_saved_discount': _FixedMath.fromCents(savedDiscCents),
+              'spent_net': _FixedMath.fromCents(spentNetCents),
+              'remaining_budget': _FixedMath.fromCents(remainingCents),
+            });
+          }
+        }
+        cur = _nextYearMonthStr(cur);
+      }
     }
+
     _monthlyStatusCache[yearMonth] = rows;
     return rows.map((r) => Map<String, dynamic>.of(r)).toList();
   }
@@ -392,12 +273,20 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
 
     final dailyPool = pools.where((p) => p['pool_id'] == 'POOL_DAILY').toList();
     final dailyRemainingCents = dailyPool.isNotEmpty
-        ? _FixedMath.toCents(_bridge, dailyPool.first['remaining_budget'] as Object)
+        ? _FixedMath.toCents(
+            _bridge,
+            dailyPool.first['remaining_budget'] as Object,
+          )
         : BigInt.zero;
     final perDayCents = _FixedMath.divRoundHalfUp(
       dailyRemainingCents,
       BigInt.from(remainingDays),
     );
+
+    final monthlyPoolIds = <String>{
+      for (final p in budgetPools)
+        if (p['is_monthly_budget'] != false) p['id'] as String,
+    };
 
     var totalBudget = BigInt.zero;
     var totalSpent = BigInt.zero;
@@ -405,6 +294,7 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     var totalRemaining = BigInt.zero;
     var totalRollover = BigInt.zero;
     for (final p in pools) {
+      if (!monthlyPoolIds.contains(p['pool_id'])) continue;
       totalBudget +=
           _FixedMath.toCents(_bridge, p['total_available_budget'] as Object);
       totalSpent += _FixedMath.toCents(_bridge, p['spent_net'] as Object);
@@ -460,9 +350,9 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
     final dailyAvailStr = _FixedMath.fromCents(dailyAvailCents);
     final clampedRemainingStr = _FixedMath.fromCents(clampedRemainingCents);
 
-    var totalSavedWoolCents = BigInt.zero;
+    var totalSavedCents = BigInt.zero;
     for (final s in statuses) {
-      totalSavedWoolCents +=
+      totalSavedCents +=
           _FixedMath.toCents(_bridge, s['total_saved_discount'] as Object);
     }
 
@@ -477,7 +367,7 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
       'remainingDays': remainingDays,
       'dailyAvailableAmount': dailyAvailStr,
       'formula': '($clampedRemainingStr 元 ÷ $remainingDays 剩余天数)',
-      'totalSavedWool': _FixedMath.fromCents(totalSavedWoolCents),
+      'totalSavedWool': _FixedMath.fromCents(totalSavedCents),
     };
   }
 
@@ -520,12 +410,18 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
         ? daysInMonth
         : (cmpMonth > 0 ? 0 : currentDay.clamp(1, daysInMonth));
 
+    final monthlyPoolIds = <String>{
+      for (final p in budgetPools)
+        if (p['is_monthly_budget'] != false) p['id'] as String,
+    };
+
     var totalBudgetCents = BigInt.zero;
     var totalSpentCents = BigInt.zero;
     var totalRemainingCents = BigInt.zero;
     var totalSavedCents = BigInt.zero;
     var totalRolloverCents = BigInt.zero;
     for (final s in statuses) {
+      if (!monthlyPoolIds.contains(s['pool_id'])) continue;
       totalBudgetCents +=
           _FixedMath.toCents(_bridge, s['total_available_budget'] as Object);
       totalSpentCents += _FixedMath.toCents(_bridge, s['spent_net'] as Object);
@@ -540,82 +436,29 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
         ? (totalRemainingCents.toDouble() / totalBudgetCents.toDouble()) * 100.0
         : 0.0;
 
-    final allPoolIds = <String>{
-      for (final p in budgetPools) p['id'] as String,
-    };
-    final monthlyPoolIds = <String>{
-      for (final p in budgetPools)
-        if (p['is_monthly_budget'] != false) p['id'] as String,
-    };
-
     var todayRegularSpentCents = BigInt.zero;
     var todayRegularSavedCents = BigInt.zero;
     var todayDailyPoolSpentCents = BigInt.zero;
     var todayDailyPoolSavedCents = BigInt.zero;
-    var monthlyPendingHoldCents = BigInt.zero;
-    var monthlyPendingHoldCount = 0;
-    var monthlyVoucherSavedCents = BigInt.zero;
-    var monthlyOrderDiscountSavedCents = BigInt.zero;
 
-    for (final tx in transactions) {
-      final h = tx['header'] as Map<String, dynamic>;
-      if (h['is_deleted'] == true || h['tx_type'] != 'EXPENSE') continue;
-      final txDate = (h['tx_date'] as String?) ?? '';
-      if (!txDate.startsWith(yearMonth)) continue;
+    if (isCurrentMonth) {
+      for (final tx in transactions) {
+        final h = tx['header'] as Map<String, dynamic>;
+        if (h['is_deleted'] == true || h['tx_type'] != 'EXPENSE') continue;
+        final txDate = (h['tx_date'] as String?) ?? '';
+        if (txDate != targetDate) continue;
 
-      if (h['settlement_status'] == 'PENDING_HOLD') {
-        final holdCents = _FixedMath.toCents(
-          _bridge,
-          (h['hold_amount_cny'] as Object?) ?? '0.00',
-        );
-        if (holdCents > BigInt.zero) {
-          monthlyPendingHoldCents += holdCents;
-          monthlyPendingHoldCount += 1;
-        }
-      }
-
-      final hPlatCents = _FixedMath.toCents(
-        _bridge,
-        (h['platform_discount'] as Object?) ?? '0.00',
-      );
-      final hPayCents = _FixedMath.toCents(
-        _bridge,
-        (h['payment_discount'] as Object?) ?? '0.00',
-      );
-      final isTodayTx = isCurrentMonth && txDate == targetDate;
-
-      final items = tx['items'] as List<dynamic>;
-      for (final rawItem in items) {
-        final it = rawItem as Map<String, dynamic>;
-        final poolId = it['budget_pool_id'] as String?;
-        final hasProjectTag = it['project_tag_id'] != null;
-        final itemDiscCents = _FixedMath.toCents(
-          _bridge,
-          (it['allocated_discount'] as Object?) ?? '0.00',
-        );
-
-        if (poolId != null &&
-            allPoolIds.contains(poolId) &&
-            !(hasProjectTag && monthlyPoolIds.contains(poolId)) &&
-            itemDiscCents > BigInt.zero) {
-          if (hPlatCents > BigInt.zero && hPayCents <= BigInt.zero) {
-            monthlyVoucherSavedCents += itemDiscCents;
-          } else if (hPayCents > BigInt.zero && hPlatCents <= BigInt.zero) {
-            monthlyOrderDiscountSavedCents += itemDiscCents;
-          } else if (hPlatCents > BigInt.zero && hPayCents > BigInt.zero) {
-            final platShare = _FixedMath.divRoundHalfUp(
-              itemDiscCents * hPlatCents,
-              hPlatCents + hPayCents,
-            );
-            monthlyVoucherSavedCents += platShare;
-            monthlyOrderDiscountSavedCents += (itemDiscCents - platShare);
-          } else {
-            monthlyOrderDiscountSavedCents += itemDiscCents;
-          }
-        }
-
-        if (isTodayTx && !hasProjectTag) {
+        final items = tx['items'] as List<dynamic>;
+        for (final rawItem in items) {
+          final it = rawItem as Map<String, dynamic>;
+          final poolId = it['budget_pool_id'] as String?;
+          final hasProjectTag = it['project_tag_id'] != null;
+          if (hasProjectTag) continue;
           final netCents = _FixedMath.toCents(_bridge, it['item_net'] as Object);
+          final itemDiscCents = _FixedMath.toCents(
+            _bridge,
+            (it['allocated_discount'] as Object?) ?? '0.00',
+          );
           todayRegularSpentCents += netCents;
           todayRegularSavedCents += itemDiscCents;
           if (dailyPoolId != null && poolId == dailyPoolId) {
@@ -669,11 +512,6 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
       'totalMonthlyRollover': _FixedMath.fromCents(totalRolloverCents),
       'hasMonthlyRollover': totalRolloverCents != BigInt.zero,
       'monthlyRemainingPercent': monthlyRemainingPercent,
-      'monthlyVoucherSaved': _FixedMath.fromCents(monthlyVoucherSavedCents),
-      'monthlyOrderDiscountSaved':
-          _FixedMath.fromCents(monthlyOrderDiscountSavedCents),
-      'monthlyPendingHoldTotal': _FixedMath.fromCents(monthlyPendingHoldCents),
-      'monthlyPendingHoldCount': monthlyPendingHoldCount,
     };
     _overviewMetricsCache[cacheKey] = result;
     return Map<String, dynamic>.of(result);
@@ -711,17 +549,5 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
   List<Map<String, dynamic>> getAllActiveTransactions() {
     _ensureSortedActiveTxsCache();
     return _cachedSortedActiveTxs!.map(_cloneMap).toList();
-  }
-
-  /// Returns all non-deleted transactions waiting for Mastercard FX settlement.
-  List<Map<String, dynamic>> getPendingFxTransactions() {
-    return transactions
-        .where((tx) {
-          final h = tx['header'] as Map<String, dynamic>;
-          return h['is_deleted'] != true &&
-              h['settlement_status'] == 'PENDING_HOLD';
-        })
-        .map(_cloneMap)
-        .toList();
   }
 }
