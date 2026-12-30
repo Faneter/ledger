@@ -3,40 +3,25 @@
  * 所有金额字段统一采用 string 表示两位小数精确金额（如 "31.95"），避免 JSON/浮点数序列化精度丢失。
  */
 
-/**
- * 外币预授权与返现全局偏好配置
- */
-export interface FxPreferenceConfig {
-  defaultHoldRatio: string;
-  defaultCashbackRate: string;
-}
-
 // ============================================================================
-// 1. 预算池与分类相关类型定义
+// 1. 预算池相关类型定义
 // ============================================================================
 
 /**
  * 预算池类型
- * - FIXED: 固定刚需与定投池
+ * - FIXED: 固定刚需池
  * - DAILY: 高频生活池（日均动态管控）
  * - FLEX: 月度弹性发展池
  * - EMERGENCY: 纯粹医疗与突发意外维修池
- * - SINKING_FUND: 年度专项基金池（预算外跨期立项）
  */
-export type PoolType =
-  | 'FIXED'
-  | 'DAILY'
-  | 'FLEX'
-  | 'EMERGENCY'
-  | 'SINKING_FUND';
+export type PoolType = 'FIXED' | 'DAILY' | 'FLEX' | 'EMERGENCY';
 
 /**
  * 月末结余滚存策略
  * - ACCUMULATE: 累加滚入下月同池（结余或超支）
  * - RESET: 月末清零
- * - SWEEP_TO_FUND: 月末结余一键划入年度专项基金池
  */
-export type RolloverStrategy = 'ACCUMULATE' | 'RESET' | 'SWEEP_TO_FUND';
+export type RolloverStrategy = 'ACCUMULATE' | 'RESET';
 
 /**
  * 预算池实体接口 (budget_pools)
@@ -48,38 +33,23 @@ export interface BudgetPool {
   is_monthly_budget: boolean;
   rollover_strategy: RolloverStrategy;
   description: string | null;
+  keywords?: string | null;
   sort_order: number;
 }
 
 /**
- * 商品/服务属性分类 (categories)
- */
-export interface Category {
-  id: string;
-  parent_id: string | null;
-  name: string;
-  default_pool_id: string;
-  icon_name: string | null;
-  keywords: string | null;
-  sort_order: number;
-}
-
-/**
- * 月度预算分配与快照 (monthly_budgets)
+ * 月度预算分配配置 (monthly_budgets)
  */
 export interface MonthlyBudget {
   id: number;
   year_month: string;
   pool_id: string;
   base_allocation: string;
-  rollover_from_prev: string;
-  reserved_fixed: string;
-  swept_to_fund: string;
   note: string | null;
 }
 
 /**
- * 月度预算状态分析看板行 (v_monthly_budget_status)
+ * 月度预算状态分析看板行（rollover_from_prev 为按月链动态派生计算结果）
  */
 export interface MonthlyBudgetStatusRow {
   year_month: string;
@@ -89,7 +59,6 @@ export interface MonthlyBudgetStatusRow {
   base_allocation: string;
   rollover_from_prev: string;
   total_available_budget: string;
-  reserved_fixed: string;
   spent_gross: string;
   total_saved_discount: string;
   spent_net: string;
@@ -164,14 +133,6 @@ export type AllocationMode =
   | 'MANUAL';
 
 /**
- * 万事达外币预授权清算状态机状态
- * - PENDING_HOLD: 102% 预授权挂起中
- * - SETTLED: 正式清算锁定
- * - REFUNDED: 退款
- */
-export type SettlementStatus = 'PENDING_HOLD' | 'SETTLED' | 'REFUNDED';
-
-/**
  * 交易订单头实体接口 (transaction_headers)
  */
 export interface TransactionHeader {
@@ -180,19 +141,12 @@ export interface TransactionHeader {
   tx_timestamp: string;
   tx_type: TransactionType;
   total_gross: string;
-  platform_discount: string;
-  payment_discount: string;
+  discount: string;
   total_net: string;
   allocation_mode: AllocationMode;
-  original_currency: string;
-  original_amount: string | null;
-  exchange_rate: string | null;
-  settlement_status: SettlementStatus;
-  hold_amount_cny: string;
-  fx_cashback_rate?: string | null;
-  settled_at: string | null;
   raw_input_text: string | null;
   merchant_or_note: string | null;
+  recurring_rule_id?: number | null;
   is_deleted?: boolean;
   updated_hlc?: string;
   created_at?: string;
@@ -207,7 +161,6 @@ export interface TransactionItem {
   tx_id?: string;
   item_index?: number;
   item_name: string;
-  category_id: string | null;
   budget_pool_id: string | null;
   project_tag_id: string | null;
   item_gross: string;
@@ -230,29 +183,20 @@ export interface TransactionAggregate {
 // ============================================================================
 
 /**
- * 周期性规则触发类型
- */
-export type RecurringRuleType = 'FIXED_EXPENSE' | 'FX_SUBSCRIPTION';
-
-/**
  * 周期频次
  */
 export type CronCycle = 'MONTHLY' | 'YEARLY';
 
 /**
- * 周期性账单与自动订阅规则 (recurring_rules)
+ * 周期性账单规则 (recurring_rules)
  */
 export interface RecurringRule {
   id: number;
   title: string;
-  rule_type: RecurringRuleType;
   cron_cycle: CronCycle;
   trigger_day: number;
-  currency: string;
   amount: string;
-  category_id: string | null;
   budget_pool_id: string | null;
-  auto_reserve_budget: boolean;
   is_active: boolean;
 }
 
@@ -267,7 +211,6 @@ export type SyncEntityType =
   | 'TRANSACTION'
   | 'BUDGET'
   | 'BUDGET_POOL'
-  | 'CATEGORY'
   | 'MONTHLY_BUDGET'
   | 'PROJECT_TAG'
   | 'RECURRING_RULE';
@@ -293,9 +236,8 @@ export interface SyncOpLogEntry<T = unknown> {
 /**
  * 冲突类型定义
  * - CONCURRENT_TX_EDIT: 并发编辑同一笔交易流水
- * - CONCURRENT_FX_SETTLE: 并发清算万事达外币预授权冻结流水
  */
-export type ConflictType = 'CONCURRENT_TX_EDIT' | 'CONCURRENT_FX_SETTLE';
+export type ConflictType = 'CONCURRENT_TX_EDIT';
 
 /**
  * 冲突解决状态
@@ -327,7 +269,6 @@ export interface FullSyncBundle {
   oplogs: SyncOpLogEntry[];
   monthlyBudgets: MonthlyBudget[];
   budgetPools?: BudgetPool[];
-  categories?: Category[];
   projectTags?: ProjectTag[];
   recurringRules?: RecurringRule[];
   transactions?: TransactionAggregate[];
@@ -344,8 +285,7 @@ export interface FullSyncBundle {
 export interface SplitItemInput {
   name: string;
   gross: string;
-  category_id: string;
-  budget_pool_id?: string;
+  budget_pool_id?: string | null;
   project_tag_id?: string | null;
   is_primary?: boolean;
 }
@@ -357,32 +297,3 @@ export interface SplitItemResult extends SplitItemInput {
   allocated_discount: string;
   net: string;
 }
-
-/**
- * 万事网联预授权挂起计算结果
- */
-export interface MastercardFxHoldResult {
-  status: 'PENDING_HOLD';
-  hold_amount_cny: string;
-  total_gross: string;
-  payment_discount: string;
-  total_net: string;
-  exchange_rate: string;
-}
-
-/**
- * 万事网联已清算计算结果
- */
-export interface MastercardFxSettledResult {
-  status: 'SETTLED';
-  hold_amount_cny: string;
-  released_to_available: string;
-  total_gross: string;
-  payment_discount: string;
-  total_net: string;
-  exchange_rate: string;
-}
-
-export type MastercardFxResult =
-  | MastercardFxHoldResult
-  | MastercardFxSettledResult;
