@@ -4,7 +4,6 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { URL } from 'node:url';
 import {
-  Category,
   ProjectTag,
   SyncOpLogEntry,
   getLocalTodayDateStr,
@@ -133,6 +132,30 @@ export function createLedgerServer(
     ? new SnapshotManager(options.backupDir, options.maxSnapshots ?? 20)
     : null;
 
+  // Before opening/migrating a legacy v1 SQLite file on disk, copy a raw safety backup.
+  if (
+    options.backupDir &&
+    dbPath &&
+    dbPath !== ':memory:' &&
+    fs.existsSync(dbPath) &&
+    LedgerRepository.isLegacyV1DatabaseFile(dbPath)
+  ) {
+    try {
+      fs.mkdirSync(options.backupDir, { recursive: true });
+      const ts = new Date().toISOString().replace(/[:.]/g, '-');
+      const baseDest = path.join(options.backupDir, `pre-v2-migration-${ts}.db`);
+      fs.copyFileSync(dbPath, baseDest);
+      for (const suffix of ['-wal', '-shm']) {
+        const sidecar = `${dbPath}${suffix}`;
+        if (fs.existsSync(sidecar)) {
+          fs.copyFileSync(sidecar, `${baseDest}${suffix}`);
+        }
+      }
+    } catch (err) {
+      console.error('[LedgerServer] Failed to create pre-v2-migration DB backup:', err);
+    }
+  }
+
   let repo = new LedgerRepository(dbPath, nodeId);
 
   let autoBackupTimer: NodeJS.Timeout | null = null;
@@ -234,14 +257,10 @@ export function createLedgerServer(
           tx_date: obj.tx_date,
           amount: obj.amount,
           discount: obj.discount,
-          category_id: obj.category_id,
           budget_pool_id: obj.budget_pool_id,
           project_tag_id: obj.project_tag_id,
           merchant_or_note: obj.merchant_or_note,
-          currency: obj.currency,
-          hold_amount_cny: obj.hold_amount_cny,
-          fx_hold_ratio: obj.fx_hold_ratio,
-          fx_cashback_rate: obj.fx_cashback_rate,
+          recurring_rule_id: obj.recurring_rule_id,
         };
       }
       throw new Error(
@@ -413,7 +432,6 @@ export function createLedgerServer(
           currentDate: cd,
           budgetStatus: repo.getMonthlyBudgetStatus(ym, cd),
           transactions: repo.getRecentTransactions(100),
-          pendingFxTransactions: repo.getPendingFxTransactions(),
           metadata: repo.getMetadata(),
           conflicts: repo.getConflicts(),
           oplogCount: oplogs.length,
@@ -429,15 +447,13 @@ export function createLedgerServer(
         return { statusCode: 400, body: { error: 'rawText is required' } };
       }
       try {
-        const categories = repo.db
-          .prepare('SELECT * FROM categories')
-          .all() as unknown as Category[];
+        const budgetPools = repo.getBudgetPools();
         const projectTags = repo.db
           .prepare('SELECT * FROM projects_and_tags')
           .all() as unknown as ProjectTag[];
 
         const parsed = parseQuickInputDsl(rawText, {
-          categories,
+          budgetPools,
           projectTags,
           txDate,
         });
@@ -514,56 +530,10 @@ export function createLedgerServer(
       }
     }
 
-    // 6. POST /api/transactions/:id/settle-fx
-    let m = pathname.match(/^\/api\/transactions\/([^/]+)\/settle-fx$/);
-    if (method === 'POST' && m) {
-      const id = decodeURIComponent(m[1]);
-      const { settledAmountCny, settledAt, cashbackRate } = (body as any) || {};
-      if (!settledAmountCny) {
-        return {
-          statusCode: 400,
-          body: { error: 'settledAmountCny is required' },
-        };
-      }
-      try {
-        const transaction = repo.settleMastercardTransaction(
-          id,
-          settledAmountCny,
-          settledAt,
-          cashbackRate
-        );
-        return { statusCode: 200, body: { transaction } };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const statusCode = msg.includes('not found') ? 404 : 400;
-        return { statusCode, body: { error: msg } };
-      }
-    }
-
-    // 11. POST /api/budgets/rollover
-    if (method === 'POST' && pathname === '/api/budgets/rollover') {
-      const { fromYearMonth, toYearMonth } = (body as any) || {};
-      if (!fromYearMonth || !toYearMonth) {
-        return {
-          statusCode: 400,
-          body: { error: 'fromYearMonth and toYearMonth are required' },
-        };
-      }
-      try {
-        const pools = repo.executeMonthRollover(fromYearMonth, toYearMonth);
-        return { statusCode: 200, body: { pools } };
-      } catch (err) {
-        return {
-          statusCode: 400,
-          body: { error: err instanceof Error ? err.message : String(err) },
-        };
-      }
-    }
-
     // 12. POST /api/conflicts/:id/resolve
-    m = pathname.match(/^\/api\/conflicts\/([^/]+)\/resolve$/);
-    if (method === 'POST' && m) {
-      const id = decodeURIComponent(m[1]);
+    const conflictResolveMatch = pathname.match(/^\/api\/conflicts\/([^/]+)\/resolve$/);
+    if (method === 'POST' && conflictResolveMatch) {
+      const id = decodeURIComponent(conflictResolveMatch[1]);
       const { resolution } = (body as any) || {};
       if (resolution !== 'KEEP_WINNER' && resolution !== 'USE_LOSER') {
         return {
@@ -914,28 +884,6 @@ export function createLedgerServer(
       try {
         const budget = repo.upsertMonthlyBudget(body as any);
         return { statusCode: 200, body: { budget } };
-      } catch (err) {
-        return { statusCode: 400, body: { error: err instanceof Error ? err.message : String(err) } };
-      }
-    }
-
-    // 27. POST /api/categories
-    if (method === 'POST' && pathname === '/api/categories') {
-      try {
-        const category = repo.upsertCategory(body as any);
-        return { statusCode: 200, body: { category } };
-      } catch (err) {
-        return { statusCode: 400, body: { error: err instanceof Error ? err.message : String(err) } };
-      }
-    }
-
-    // 28. DELETE /api/categories/:id
-    let catMatch = pathname.match(/^\/api\/categories\/([^/]+)$/);
-    if (method === 'DELETE' && catMatch) {
-      const id = decodeURIComponent(catMatch[1]);
-      try {
-        repo.deleteCategory(id);
-        return { statusCode: 200, body: { success: true } };
       } catch (err) {
         return { statusCode: 400, body: { error: err instanceof Error ? err.message : String(err) } };
       }

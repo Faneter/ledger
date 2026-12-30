@@ -384,7 +384,7 @@ describe('Phase 2: Auth (X-API-Key / Bearer), Hardening, Snapshots & Remote MCP 
       });
       expect(getRes.statusCode).toBe(405);
 
-      // tools/list returns all 11 tools
+      // tools/list returns all 9 v2 tools (4 read-only + 5 write)
       const listRes = await mcpPost(baseUrl, MCP_KEY, {
         jsonrpc: '2.0',
         id: 1,
@@ -393,11 +393,13 @@ describe('Phase 2: Auth (X-API-Key / Bearer), Hardening, Snapshots & Remote MCP 
       });
       expect(listRes.statusCode).toBe(200);
       const toolNames: string[] = listRes.json.result.tools.map((t: any) => t.name);
-      expect(toolNames).toHaveLength(11);
+      expect(toolNames).toHaveLength(9);
       expect(toolNames).toContain('record_transaction_dsl');
       expect(toolNames).toContain('record_transactions_batch');
       expect(toolNames).toContain('get_budget_status');
       expect(toolNames).toContain('delete_transaction');
+      expect(toolNames).not.toContain('list_pending_fx');
+      expect(toolNames).not.toContain('settle_fx_transaction');
 
       // preview_dsl does not write to DB
       const prevRes = await mcpPost(baseUrl, MCP_KEY, {
@@ -486,7 +488,7 @@ describe('Phase 2: Auth (X-API-Key / Bearer), Hardening, Snapshots & Remote MCP 
       expect(delRes.statusCode).toBe(200);
       expect(JSON.parse(delRes.json.result.content[0].text).deleted).toBe(true);
 
-      // Read-only MCP mode exposes only the 5 query tools
+      // Read-only MCP mode exposes only the 4 query tools
       const roServer = await startTestServer({
         apiKey: ADMIN_KEY,
         mcpApiKey: MCP_KEY,
@@ -504,7 +506,6 @@ describe('Phase 2: Auth (X-API-Key / Bearer), Hardening, Snapshots & Remote MCP 
       expect(roNames.sort()).toEqual([
         'get_budget_status',
         'get_metadata',
-        'list_pending_fx',
         'list_transactions',
         'preview_dsl',
       ]);
@@ -573,7 +574,6 @@ describe('Phase 2: Auth (X-API-Key / Bearer), Hardening, Snapshots & Remote MCP 
               tx_date: '2026-11-12',
               amount: '19.00',
               merchant_or_note: '纸巾',
-              category_id: 'CAT_CLEAN',
               budget_pool_id: 'POOL_DAILY',
             },
           ],
@@ -635,7 +635,6 @@ describe('Phase 2: Auth (X-API-Key / Bearer), Hardening, Snapshots & Remote MCP 
                 tx_date: '2026-11-12',
                 amount: '16.00',
                 merchant_or_note: '洗衣液',
-                category_id: 'CAT_CLEAN',
                 budget_pool_id: 'POOL_DAILY',
               },
             ],

@@ -86,7 +86,7 @@ export function createLedgerMcpServer(
     {
       title: 'List Transactions',
       description:
-        'List non-deleted transactions with optional filtering by month, type, budget pool, category, project tag, or keyword.',
+        'List non-deleted CNY transactions with optional filtering by month, type, budget pool, project tag, or keyword. Use budget_pool_id and project_tag_id (categories have been removed in v2).',
       inputSchema: {
         limit: z.number().int().min(1).max(200).optional(),
         yearMonth: z
@@ -94,13 +94,12 @@ export function createLedgerMcpServer(
           .regex(/^\d{4}-\d{2}$/, 'Expected YYYY-MM format')
           .optional(),
         poolId: z.string().optional(),
-        categoryId: z.string().optional(),
         projectTagId: z.string().optional(),
         query: z.string().optional(),
         txType: z.enum(['EXPENSE', 'INCOME']).optional(),
       },
     },
-    async ({ limit, yearMonth, poolId, categoryId, projectTagId, query, txType }) => {
+    async ({ limit, yearMonth, poolId, projectTagId, query, txType }) => {
       try {
         const normalizedQuery = query?.trim().toLowerCase() ?? '';
         const matched = repo.getAllTransactions(false).filter((tx) => {
@@ -111,9 +110,6 @@ export function createLedgerMcpServer(
             return false;
           }
           if (poolId && !tx.items.some((it) => it.budget_pool_id === poolId)) {
-            return false;
-          }
-          if (categoryId && !tx.items.some((it) => it.category_id === categoryId)) {
             return false;
           }
           if (
@@ -150,39 +146,18 @@ export function createLedgerMcpServer(
   );
 
   mcpServer.registerTool(
-    'list_pending_fx',
-    {
-      title: 'List Pending FX Transactions',
-      description:
-        'List foreign-currency transactions currently in PENDING_HOLD pre-authorization status awaiting settlement.',
-      inputSchema: {},
-    },
-    async () => {
-      try {
-        const transactions = repo.getPendingFxTransactions();
-        return jsonResult({ count: transactions.length, transactions });
-      } catch (err) {
-        return errorResult(err);
-      }
-    }
-  );
-
-  mcpServer.registerTool(
     'get_metadata',
     {
       title: 'Get Ledger Metadata',
       description:
-        'Return budget pools, categories (with DSL keywords), project/scene tags, recurring rules, and app settings.',
+        'Return budget pools (with DSL auto-routing keywords), project/scene tags, recurring rules, and app settings.',
       inputSchema: {},
     },
     async () => {
       try {
-        const budgetPools = repo.db
-          .prepare('SELECT * FROM budget_pools ORDER BY sort_order ASC')
-          .all();
         const metadata = repo.getMetadata();
         const settings = repo.getSettings();
-        return jsonResult({ budgetPools, ...metadata, settings });
+        return jsonResult({ ...metadata, settings });
       } catch (err) {
         return errorResult(err);
       }
@@ -194,7 +169,7 @@ export function createLedgerMcpServer(
     {
       title: 'Preview Quick-Input DSL',
       description:
-        'Parse a quick-input ledger DSL formula (e.g. "麦当劳 35.5-10 #饮食") without writing to the database.',
+        'Parse a pure-CNY quick-input ledger DSL formula (e.g. "麦当劳 35.5-10 #饮食") without writing to the database. Routes directly to budget pools via #tags and pool keywords.',
       inputSchema: {
         rawText: z.string().min(1),
         txDate: z
@@ -205,9 +180,9 @@ export function createLedgerMcpServer(
     },
     async ({ rawText, txDate }) => {
       try {
-        const { categories, projectTags } = repo.getMetadata();
+        const { budgetPools, projectTags } = repo.getMetadata();
         const parsed = parseQuickInputDsl(rawText, {
-          categories,
+          budgetPools,
           projectTags,
           txDate,
         });
@@ -228,7 +203,7 @@ export function createLedgerMcpServer(
       {
         title: 'Record Transaction via DSL',
         description:
-          'Parse and persist a transaction using quick-input DSL (supports split items with +, inline math, discounts, = net overrides, #tags, and FX). Emits HLC sync oplog for Flutter sync.',
+          'Parse and persist a pure-CNY transaction using quick-input DSL (supports split items with +, inline math, discounts, = net overrides, and #pool/#project tags). Emits HLC sync oplog for Flutter sync. For foreign-currency spending, enter estimated CNY and note the original currency in the item text.',
         inputSchema: {
           rawText: z.string().min(1),
           txDate: z
@@ -252,7 +227,7 @@ export function createLedgerMcpServer(
       {
         title: 'Record Manual Transaction',
         description:
-          'Record a structured EXPENSE or INCOME transaction (CNY or foreign currency). Emits HLC sync oplog for Flutter sync.',
+          'Record a structured pure-CNY EXPENSE or INCOME transaction assigned to budget_pool_id / project_tag_id. Emits HLC sync oplog for Flutter sync.',
         inputSchema: {
           tx_type: z.enum(['EXPENSE', 'INCOME']),
           amount: z.string().min(1),
@@ -262,46 +237,14 @@ export function createLedgerMcpServer(
             .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD format')
             .optional(),
           discount: z.string().optional(),
-          category_id: z.string().optional(),
-          budget_pool_id: z.string().optional(),
+          budget_pool_id: z.string().nullable().optional(),
           project_tag_id: z.string().nullable().optional(),
-          currency: z.string().optional(),
-          hold_amount_cny: z.string().optional(),
-          fx_hold_ratio: z.string().optional(),
-          fx_cashback_rate: z.string().optional(),
+          recurring_rule_id: z.number().int().nullable().optional(),
         },
       },
       async (args) => {
         try {
           const transaction = repo.recordManualTransaction(args);
-          return jsonResult({ transaction });
-        } catch (err) {
-          return errorResult(err);
-        }
-      }
-    );
-
-    mcpServer.registerTool(
-      'settle_fx_transaction',
-      {
-        title: 'Settle FX Transaction',
-        description:
-          'Settle a PENDING_HOLD foreign-currency transaction to SETTLED with the final CNY billed amount.',
-        inputSchema: {
-          txId: z.string().min(1),
-          settledAmountCny: z.string().min(1),
-          settledAt: z.string().optional(),
-          cashbackRate: z.string().optional(),
-        },
-      },
-      async ({ txId, settledAmountCny, settledAt, cashbackRate }) => {
-        try {
-          const transaction = repo.settleMastercardTransaction(
-            txId,
-            settledAmountCny,
-            settledAt,
-            cashbackRate
-          );
           return jsonResult({ transaction });
         } catch (err) {
           return errorResult(err);
@@ -322,12 +265,12 @@ export function createLedgerMcpServer(
             .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD format')
             .optional(),
           total_gross: z.string().optional(),
-          payment_discount: z.string().optional(),
+          discount: z.string().optional(),
           total_net: z.string().optional(),
           merchant_or_note: z.string().optional(),
-          category_id: z.string().optional(),
-          budget_pool_id: z.string().optional(),
+          budget_pool_id: z.string().nullable().optional(),
           project_tag_id: z.string().nullable().optional(),
+          recurring_rule_id: z.number().int().nullable().optional(),
         },
       },
       async ({ txId, ...patch }) => {
@@ -359,13 +302,9 @@ export function createLedgerMcpServer(
         .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD format')
         .optional(),
       discount: z.string().optional(),
-      category_id: z.string().optional(),
-      budget_pool_id: z.string().optional(),
+      budget_pool_id: z.string().nullable().optional(),
       project_tag_id: z.string().nullable().optional(),
-      currency: z.string().optional(),
-      hold_amount_cny: z.string().optional(),
-      fx_hold_ratio: z.string().optional(),
-      fx_cashback_rate: z.string().optional(),
+      recurring_rule_id: z.number().int().nullable().optional(),
     });
 
     mcpServer.registerTool(
