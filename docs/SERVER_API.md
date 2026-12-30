@@ -1,0 +1,358 @@
+# Geek Ledger Server API & MCP Reference
+
+Machine- and human-readable API specification for `@ledger/server` (`apps/server`).  
+Last synced with source: `apps/server/src/app.ts`, `apps/server/src/mcp.ts`, `apps/server/src/auth.ts`, `apps/server/src/rate-limit.ts`, `apps/server/src/snapshots.ts`, and `packages/db/src/ledger-repository.ts`.
+
+---
+
+## 1. Overview & Transport
+
+- **Default Base URL**: `http://<host>:3456` (e.g., `http://127.0.0.1:3456` locally, or `https://<domain>` behind a reverse proxy in production).
+- **Content Format**: UTF-8 JSON (`Content-Type: application/json`).
+- **Response Compression**: Responses on `/api/*` larger than `1024` bytes are gzip-compressed when `Accept-Encoding: gzip` is sent.
+- **Request Body Limits**:
+  - Default limit: `1 MB` (`MAX_BODY_BYTES=1048576`)
+  - `POST /api/sync/reseed`: `20 MB` (`MAX_RESEED_BODY_BYTES=20971520`)
+  - Exceeding the limit returns `413 Payload Too Large`.
+- **CORS Allowed Headers**: `Content-Type`, `Authorization`, `X-API-Key`, `X-Requested-With`, `X-Node-Id`, `Mcp-Session-Id` (configured via `CORS_ORIGINS`).
+- **Exposed Headers**: `Mcp-Session-Id`.
+- **Summary**: **33 REST endpoints** under `/api/*` + **1 stateless Remote MCP endpoint** at `POST /mcp` (**11 tools** in read-write mode, **5 tools** in read-only mode).
+
+---
+
+## 2. Authentication & Role Scoping
+
+The server starts **fail-closed** unless at least one of `API_KEY`, `MCP_API_KEY`, or `ALLOW_UNAUTHENTICATED=true` (dev only) is configured.
+
+### Supplying Credentials
+Credentials are read **strictly from HTTP headers** (URL query parameters such as `?api_key=` are ignored/rejected):
+1. Primary: `X-API-Key: <key>`
+2. Fallback: `Authorization: Bearer <key>`
+
+Keys are verified in constant time using SHA-256 digests + `crypto.timingSafeEqual`.
+
+### Role Access Matrix
+
+| Role | Credential Env Var | `GET /api/health` | `POST /mcp` | All other `/api/*` | Static SPA (when `SERVE_STATIC=true`) |
+|---|---|---|---|---|---|
+| `anonymous` | None / invalid | `200` (`{ "status": "ok" }` only) | `401` | `401` | `200` |
+| `mcp` | `MCP_API_KEY` | `200` (`{ "status": "ok" }` only) | `200` | `403` | `200` |
+| `admin` | `API_KEY` | `200` (full telemetry) | `200` | `200` | `200` |
+
+> **Best practice**: Give `API_KEY` to Flutter sync clients / backup scripts, and give the scoped `MCP_API_KEY` to AI agents. Set `MCP_READ_ONLY=true` to disable all write tools on `/mcp`.
+
+---
+
+## 3. Rate Limiting & Brute-Force Protection
+
+When `RATE_LIMIT_ENABLED=true` (default in `src/index.ts`), all `/api/*` and `/mcp` requests pass through per-IP fixed-window rate limits and auth failure lockout.
+
+### Response Headers
+- `X-RateLimit-Limit`: Bucket quota per window
+- `X-RateLimit-Remaining`: Remaining requests in current window
+- `X-RateLimit-Reset`: Unix epoch seconds when the window resets
+- `Retry-After`: Seconds until retry is allowed (included on `429` responses)
+
+### Tiers
+
+| Tier | Default Limit | Matching Routes |
+|---|---|---|
+| `health` | `300 / 60s` | `GET /api/health` |
+| `heavy` | `5 / 60s` | `POST /api/sync/reseed`, `POST /api/snapshots/:id/restore` |
+| `api` | `90 / 60s` | `POST /mcp`, all other `/api/*` routes |
+
+### Auth Brute-Force Lockout
+- `15` failed `401` attempts from the same IP within `15 minutes` locks that IP out for `15 minutes`.
+- During lockout, even requests with a valid key return `429` on all non-health routes.
+- A successful authenticated request before reaching the threshold resets the IP's failure counter.
+
+### Client IP Resolution (`TRUST_PROXY`)
+- `TRUST_PROXY=false` (default): Uses socket remote address; completely ignores `X-Forwarded-For` / `X-Real-IP` to prevent spoofing.
+- `TRUST_PROXY=true` or positive integer `N`: Reads the `N`-th IP from the **right** of `X-Forwarded-For` (never the spoofable leftmost entry).
+
+---
+
+## 4. Data Conventions, Errors & DSL Cheat Sheet
+
+### Conventions
+- **Money fields**: 2-decimal string (e.g., `"30.00"`, `"1234.56"`).
+- **Exchange rates**: 6-decimal string (e.g., `"1.000000"`, `"7.234500"`).
+- **Cashback rates**: 4-decimal string (e.g., `"0.0100"` = 1%).
+- **Dates**: `YYYY-MM-DD` (local timezone default when omitted); months are `YYYY-MM`.
+- **Timestamps**: ISO-8601 UTC string (e.g., `"2026-12-30T12:00:00.000Z"`).
+- **HLC string**: `<15-digit-epoch-ms>-<4-digit-counter>-<nodeId>`.
+- **Deletes on transactions**: Soft delete (`is_deleted: true`) with an emitted HLC `sync_oplog` entry so Flutter devices reconcile cleanly.
+- **Sync side effect**: Every write operation on REST or MCP calls `LedgerRepository`, which automatically appends an HLC `sync_oplog` entry visible to Flutter via `POST /api/sync/exchange`.
+
+### HTTP Error Codes
+
+| Status | Meaning |
+|---|---|
+| `400` | Validation error, malformed JSON (`-32700` on `/mcp`), DSL error, or rolled-back batch item |
+| `401` | Missing or invalid API key (`WWW-Authenticate: Bearer` header included) |
+| `403` | Valid `MCP_API_KEY` used on `/api/*`, or blocked static path traversal |
+| `404` | Unknown endpoint, disabled `simulate-crash`, or missing transaction / conflict / snapshot |
+| `405` | Non-`POST` method on `/mcp` (stateless mode rejects `GET` / `DELETE`) |
+| `409` | `SERVER_EPOCH_MISMATCH` on `POST /api/sync/exchange` (rejected **before** writing ops) |
+| `413` | Request body exceeds `MAX_BODY_BYTES` or `MAX_RESEED_BODY_BYTES` |
+| `429` | Rate limit exceeded or temporary auth-failure lockout |
+| `500` | Unexpected internal error |
+| `503` | Snapshot endpoint called when `BACKUP_DIR` is not configured |
+
+### Quick-Input DSL Cheat Sheet
+Supported by `POST /api/dsl/preview`, `POST /api/transactions/dsl`, `POST /api/transactions/batch`, `preview_dsl`, `record_transaction_dsl`, and `record_transactions_batch`:
+- Basic expense: `"食堂午餐 25 #饮食"`
+- Inline arithmetic / discount: `"麦当劳巨无霸 35.5-10 #饮食"`
+- Multi-item split (`+`): `"教材 80 + 餐饮 40 #学习"`
+- Net override (`=`, `+=`, `-=`, `*=`, `/=` with math expressions): `"打车 30 = 18.5+2"`
+- Primary item marker (`*` or `!`) for `PRIMARY_ITEM` discount allocation: `"*主商品 100 + 配件 20 - 15"`
+- Tag / pool / category matching: `#饮食`, `#固定`, `#弹性`, `#应急`, `#JLPT_N2考试专项`, or keyword auto-match from `categories.keywords`
+- Foreign currency (Mastercard FX `PENDING_HOLD`): `"Porkbun域名 $10.37 冻结75 #订阅"` (supports `USD`/`$`, `EUR`, `JPY`, `GBP`, `HKD`)
+
+---
+
+## 5. Remote MCP Server (`POST /mcp`)
+
+Stateless MCP Streamable HTTP endpoint built with `@modelcontextprotocol/sdk` (`StreamableHTTPServerTransport` with `sessionIdGenerator: undefined`, `enableJsonResponse: true`).
+
+### Protocol Requirements
+- **Method**: `POST /mcp` only (`GET` / `DELETE` / others return `405`).
+- **Required Headers**:
+  - `Content-Type: application/json`
+  - `Accept: application/json, text/event-stream`
+  - `X-API-Key: <MCP_API_KEY or API_KEY>` (or `Authorization: Bearer <key>`)
+- **Server Info**: `{ "name": "geek-ledger", "version": "0.2.0" }`.
+- **Tool Return Format**: Standard MCP `{ "content": [{ "type": "text", "text": "<pretty JSON>" }] }` (or `{ "isError": true, "content": [{ "type": "text", "text": "<error message>" }] }`).
+
+### MCP Client Configuration Example
+```json
+{
+  "mcpServers": {
+    "geek-ledger": {
+      "url": "http://10.0.0.100:3456/mcp",
+      "headers": {
+        "X-API-Key": "<MCP_API_KEY>"
+      }
+    }
+  }
+}
+```
+
+### Read-Only Tools (5 — always registered)
+
+| Tool Name | Input Schema (Zod) | Return Payload (JSON in `content[0].text`) |
+|---|---|---|
+| `get_budget_status` | `{ yearMonth?: "YYYY-MM", currentDate?: "YYYY-MM-DD" }` | `{ yearMonth, currentDate, pools[], dailyPoolRemainingPerDay, totalMonthlyBudget, totalMonthlySpent, totalMonthlySaved }` |
+| `list_transactions` | `{ limit?: int(1..200, default 30), yearMonth?: "YYYY-MM", poolId?: string, categoryId?: string, projectTagId?: string, query?: string, txType?: "EXPENSE" \| "INCOME" }` | `{ count, totalMatched, transactions: TransactionAggregate[] }` (excludes soft-deleted) |
+| `list_pending_fx` | `{}` | `{ count, transactions: TransactionAggregate[] }` (`PENDING_HOLD` only) |
+| `get_metadata` | `{}` | `{ budgetPools[], categories[], projectTags[], recurringRules[], settings: Record<string,string> }` |
+| `preview_dsl` | `{ rawText: string (min 1), txDate?: "YYYY-MM-DD" }` | `{ parsed }` (read-only; does not write DB) |
+
+### Write Tools (6 — hidden when `MCP_READ_ONLY=true`)
+
+Every write tool automatically persists via `LedgerRepository` and emits HLC `sync_oplog` entries for Flutter sync.
+
+| Tool Name | Input Schema (Zod) | Return Payload (JSON in `content[0].text`) |
+|---|---|---|
+| `record_transaction_dsl` | `{ rawText: string (min 1), txDate?: "YYYY-MM-DD" }` | `{ transaction: TransactionAggregate }` |
+| `record_manual_transaction` | `{ tx_type: "EXPENSE" \| "INCOME", amount: string, merchant_or_note: string, tx_date?: "YYYY-MM-DD", discount?: string, category_id?: string, budget_pool_id?: string, project_tag_id?: string \| null, currency?: string, hold_amount_cny?: string, fx_hold_ratio?: string, fx_cashback_rate?: string }` | `{ transaction: TransactionAggregate }` |
+| `record_transactions_batch` | `{ entries: Array<DslEntry \| ManualEntry> (min 1, max 100) }` — discriminated by `mode`: `"dsl"` (`{ mode: "dsl", rawText, txDate? }`) or `"manual"` (`{ mode: "manual", tx_type, amount, merchant_or_note, ... }`) | `{ count, transactions: TransactionAggregate[] }` (single SQLite transaction; all-or-nothing rollback) |
+| `settle_fx_transaction` | `{ txId: string, settledAmountCny: string, settledAt?: string, cashbackRate?: string }` | `{ transaction: TransactionAggregate }` |
+| `update_transaction` | `{ txId: string, tx_date?: "YYYY-MM-DD", total_gross?: string, payment_discount?: string, total_net?: string, merchant_or_note?: string, category_id?: string, budget_pool_id?: string, project_tag_id?: string \| null }` | `{ transaction: TransactionAggregate }` |
+| `delete_transaction` | `{ txId: string }` | `{ deleted: true, transaction: TransactionAggregate }` (soft delete) |
+
+---
+
+## 6. REST API Reference (33 Endpoints)
+
+Unless noted otherwise, all `/api/*` endpoints require `admin` role (`API_KEY`) and use the `api` rate-limit tier (`90 / 60s`).
+
+### 6.1 System & Workspace State
+
+| Method & Path | Auth / Tier | Request | Response (`200`) |
+|---|---|---|---|
+| `GET /api/health` | Any / `health` | — | Anonymous or `mcp`: `{ "status": "ok" }`.<br>`admin`: `{ status, nodeId, serverEpochId, oplogCount }` |
+| `GET /api/state` | `admin` / `api` | Query: `?yearMonth=YYYY-MM&currentDate=YYYY-MM-DD` (defaults to local current month/day) | `{ nodeId, serverEpochId, yearMonth, currentDate, budgetStatus, transactions (latest 100), pendingFxTransactions, metadata, conflicts, oplogCount, latestHlc }` |
+
+### 6.2 Sync, Conflicts & Disaster Recovery
+
+| Method & Path | Auth / Tier | Request Body | Response (`200` unless noted) |
+|---|---|---|---|
+| `GET /api/sync/status` | `admin` / `api` | — | `{ nodeId, serverEpochId, oplogCount, latestHlc }` |
+| `POST /api/sync/exchange` | `admin` / `api` | `{ sinceHlc?: string \| null, ops?: SyncOpLogEntry[], expectedServerEpochId?: string, includeFullBundle?: boolean (default true) }` | `200`: `{ serverNodeId, serverEpochId, appliedCount, serverOps, conflicts, latestHlc, fullBundle? }` (`fullBundle` omitted when `includeFullBundle === false`).<br>`409` (checked **before** writing ops): `{ error: "SERVER_EPOCH_MISMATCH", message, serverNodeId, serverEpochId, expectedServerEpochId, serverResetDetected: true }` |
+| `POST /api/sync/reseed` | `admin` / `heavy` (`20 MB` cap) | `{ bundle: FullSyncBundle }` (must contain `oplogs[]` or `transactions[]`) | Atomically resets business tables, creates automatic `pre-reseed` snapshot when DB is non-empty, restores `settings` + `transactions` snapshot, then replays `oplogs`. Returns `{ restored: true, serverEpochId, oplogCount, transactionsCount, backupSnapshotId }` |
+| `GET /api/conflicts` | `admin` / `api` | — | `SyncConflict[]` |
+| `POST /api/conflicts/:id/resolve` | `admin` / `api` | `{ resolution: "KEEP_WINNER" \| "USE_LOSER" }` | `{ conflict, conflicts }` (`404` if not found) |
+| `POST /api/sync/simulate-crash` | `admin` / `api` | — | Only active when `ENABLE_TEST_ENDPOINTS=true` (otherwise `404`). Wipes DB and rotates epoch: `{ crashed: true, newServerEpochId, oplogCount: 0 }` |
+
+### 6.3 Backups & Snapshots
+
+| Method & Path | Auth / Tier | Request | Response (`200`) |
+|---|---|---|---|
+| `GET /api/backup/export` | `admin` / `api` | — | `FullSyncBundle` (omits `settings` key when `app_settings` is empty) |
+| `GET /api/snapshots` | `admin` / `api` | — | `{ snapshots: SnapshotSummary[] }` (`503` if `BACKUP_DIR` unset) |
+| `POST /api/snapshots` | `admin` / `api` | `{ reason?: string }` (default `"manual"`) | `{ snapshot: SnapshotSummary }` (`503` if disabled) |
+| `GET /api/snapshots/:id` | `admin` / `api` | Path `:id` (`^[a-zA-Z0-9._-]+$`) | `{ meta: SnapshotSummary, bundle: FullSyncBundle }` (`404` if missing) |
+| `POST /api/snapshots/:id/restore` | `admin` / `heavy` | — | Auto-creates `pre-restore` safety backup if DB is non-empty, then reseeds. Returns `{ restored: true, snapshot, safetyBackup, serverEpochId, oplogCount, transactionsCount }` (`404` if missing) |
+
+### 6.4 Transactions, Batch, DSL & Mastercard FX
+
+| Method & Path | Request | Response (`200`) |
+|---|---|---|
+| `POST /api/dsl/preview` | `{ rawText: string, txDate?: "YYYY-MM-DD" }` | `{ parsed }` (no DB write) |
+| `POST /api/transactions/dsl` | `{ rawText: string, txDate?: "YYYY-MM-DD" }` | `{ transaction: TransactionAggregate }` |
+| `POST /api/transactions/batch` | `{ entries: Array<string \| DslEntry \| ManualEntry> }` (`items` alias also accepted; `1..100` items; atomic) | `{ count, transactions: TransactionAggregate[] }` (`400` rolls back entire batch) |
+| `POST /api/transactions` | Structured `{ header, items }` (`TransactionAggregate` input; enforces conservation law on `EXPENSE`) | `{ transaction: TransactionAggregate }` |
+| `POST /api/transactions/manual` | `{ tx_type: "EXPENSE" \| "INCOME", tx_date?, amount, discount?, category_id?, budget_pool_id?, project_tag_id?, merchant_or_note, currency?, hold_amount_cny?, fx_hold_ratio?, fx_cashback_rate? }` | `{ transaction: TransactionAggregate }` |
+| `GET /api/transactions` | Query: `?limit=100` | `TransactionAggregate[]` (non-deleted, newest first) |
+| `PUT /api/transactions/:id` | `{ tx_date?, total_gross?, payment_discount?, total_net?, merchant_or_note?, category_id?, budget_pool_id?, project_tag_id?, item_updates?: [{ index?, id?, item_name?, category_id?, budget_pool_id?, project_tag_id? }] }` (auto re-allocates split items if totals change) | `{ transaction: TransactionAggregate }` |
+| `DELETE /api/transactions/:id` | — | `{ transaction: TransactionAggregate, deleted: true }` (soft delete) |
+| `POST /api/transactions/:id/settle-fx` | `{ settledAmountCny: string, settledAt?: string, cashbackRate?: string }` | `{ transaction: TransactionAggregate }` (`404` if not found, `400` if not `PENDING_HOLD`) |
+
+### 6.5 Budgets
+
+| Method & Path | Request Body | Response (`200`) |
+|---|---|---|
+| `POST /api/budget-pools` | `{ id?, name, pool_type?, is_monthly_budget?, rollover_strategy?, description?, sort_order?, base_allocation? }` (`pool_type`: `FIXED \| DAILY \| FLEX \| EMERGENCY \| SINKING_FUND`; `rollover_strategy`: `ACCUMULATE \| RESET \| SWEEP_TO_FUND`) | `{ pool }` |
+| `DELETE /api/budget-pools/:id` | — | `{ success: true }` |
+| `POST /api/budgets/monthly` | `{ year_month: "YYYY-MM", pool_id, base_allocation, rollover_from_prev?, note? }` | `{ budget }` |
+| `POST /api/budgets/rollover` | `{ fromYearMonth: "YYYY-MM", toYearMonth: "YYYY-MM" }` | `{ pools }` |
+
+### 6.6 Metadata & Recurring Rules
+
+| Method & Path | Request Body | Response (`200`) |
+|---|---|---|
+| `POST /api/categories` | `{ id?, name, default_pool_id, parent_id?, icon_name?, icon?, keywords?, sort_order? }` | `{ category }` |
+| `DELETE /api/categories/:id` | — | `{ success: true }` |
+| `POST /api/project-tags` | `{ id?, name, tag_type?, target_budget?, start_date?, end_date?, is_active? }` (`tag_type`: `PROJECT \| SCENE \| STOCK_CONSUME \| OFFSET`) | `{ tag }` |
+| `DELETE /api/project-tags/:id` | — | `{ success: true }` |
+| `POST /api/recurring-rules` | `{ id?, title, amount, rule_type?, cron_cycle?, trigger_day?, currency?, category_id?, budget_pool_id?, auto_reserve_budget?, is_active? }` (`rule_type`: `FIXED_EXPENSE \| FX_SUBSCRIPTION`; `cron_cycle`: `MONTHLY \| YEARLY`) | `{ rule }` |
+| `DELETE /api/recurring-rules/:id` | — | `{ success: true }` |
+| `POST /api/recurring-rules/:id/execute` | `{ txDate?: "YYYY-MM-DD" }` | `{ transaction: TransactionAggregate }` |
+
+---
+
+## 7. Core JSON Entity Schemas
+
+### `TransactionAggregate`
+```json
+{
+  "header": {
+    "id": "TX_...",
+    "tx_date": "2026-12-30",
+    "tx_timestamp": "2026-12-30T12:00:00.000Z",
+    "tx_type": "EXPENSE",
+    "total_gross": "35.00",
+    "platform_discount": "0.00",
+    "payment_discount": "5.00",
+    "total_net": "30.00",
+    "allocation_mode": "SINGLE",
+    "original_currency": "CNY",
+    "original_amount": null,
+    "exchange_rate": "1.000000",
+    "settlement_status": "SETTLED",
+    "hold_amount_cny": "0.00",
+    "fx_cashback_rate": null,
+    "settled_at": "2026-12-30T12:00:00.000Z",
+    "raw_input_text": "华莱士 35-5 #饮食",
+    "merchant_or_note": "华莱士",
+    "is_deleted": false,
+    "updated_hlc": "001798634765121-0001-server-master",
+    "created_at": "2026-12-30T12:00:00.000Z"
+  },
+  "items": [
+    {
+      "id": 1,
+      "header_id": "TX_...",
+      "item_index": 0,
+      "item_name": "华莱士",
+      "category_id": "CAT_FOOD",
+      "budget_pool_id": "POOL_DAILY",
+      "project_tag_id": null,
+      "item_gross": "35.00",
+      "allocated_discount": "5.00",
+      "item_net": "30.00",
+      "is_primary_item": true,
+      "raw_formula_expr": "35-5"
+    }
+  ]
+}
+```
+> **Flutter compatibility**: Incoming sync ops accept missing `tx_timestamp` (falls back to `created_at` → `<tx_date>T00:00:00.000Z`), `items[].tx_id` as an alias for `header_id`, `items[].item_index` ordering, and `null` for `category_id` / `budget_pool_id`.
+
+### `SyncOpLogEntry`
+```json
+{
+  "hlc": "001798634765121-0001-mobile-flutter",
+  "node_id": "mobile-flutter",
+  "entity_type": "TRANSACTION",
+  "entity_id": "tx_mobile_1",
+  "op_type": "UPSERT",
+  "payload_json": "{...}",
+  "created_at": "2026-12-30T12:00:00.000Z"
+}
+```
+Supported `entity_type`: `TRANSACTION`, `BUDGET_POOL`, `CATEGORY`, `MONTHLY_BUDGET`, `BUDGET`, `PROJECT_TAG`, `RECURRING_RULE`. Legacy `ACCOUNT`, `VOUCHER`, `FIXED_ASSET` ops are ignored on ingest.
+
+### `FullSyncBundle`
+```json
+{
+  "nodeId": "server-master",
+  "exportedAt": "2026-12-30T12:00:00.000Z",
+  "budgetPools": [],
+  "categories": [],
+  "projectTags": [],
+  "recurringRules": [],
+  "monthlyBudgets": [],
+  "transactions": [],
+  "oplogs": [],
+  "settings": { "fx_default_cashback_rate": "0.0100" }
+}
+```
+(`settings` is omitted on export when `app_settings` is empty so Flutter's local settings are never wiped.)
+
+### `SnapshotSummary`
+```json
+{
+  "id": "snapshot_20261230-120000-123-ab12_pre-reseed",
+  "filename": "snapshot_20261230-120000-123-ab12_pre-reseed.json",
+  "reason": "pre-reseed",
+  "createdAt": "2026-12-30T12:00:00.123Z",
+  "sizeBytes": 12480,
+  "transactionsCount": 42,
+  "oplogCount": 120
+}
+```
+
+---
+
+## 8. Environment Variables (`apps/server/.env.example`)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `HOST` | `0.0.0.0` | Listen address |
+| `PORT` | `3456` | Listen port |
+| `DB_PATH` | `./ledger-server.db` (`/data/ledger-server.db` in Docker) | SQLite database file (must sit on native Linux `ext4` for WAL) |
+| `BACKUP_DIR` | `<dirname(DB_PATH)>/backups` | Snapshot JSON storage directory |
+| `NODE_ID` | `server-master` | HLC node identifier |
+| `API_KEY` | *(required unless dev opt-out)* | Full admin key for `/api/*` and `/mcp` |
+| `MCP_API_KEY` | *(optional)* | Scoped key restricted strictly to `POST /mcp` |
+| `MCP_READ_ONLY` | `false` | When `true`, hides all 6 write tools on `/mcp` |
+| `ALLOW_UNAUTHENTICATED` | `false` | Dev-only bypass for fail-closed auth guard |
+| `ENABLE_TEST_ENDPOINTS` | `false` | Enables `POST /api/sync/simulate-crash` |
+| `SERVE_STATIC` | auto (`false` in Docker) | Serves `CLIENT_DIST_DIR` SPA for non-API routes |
+| `CLIENT_DIST_DIR` | `../../client/dist` | Static frontend build directory |
+| `CORS_ORIGINS` | `*` | Comma-separated origin whitelist or `*` |
+| `MAX_SNAPSHOTS` | `20` | Max retained snapshot files |
+| `AUTO_BACKUP_INTERVAL_MINUTES` | `0` | Periodic snapshot timer in minutes (`0` disables) |
+| `MAX_BODY_BYTES` | `1048576` | General request body limit (bytes) |
+| `MAX_RESEED_BODY_BYTES` | `20971520` | `POST /api/sync/reseed` body limit (bytes) |
+| `RATE_LIMIT_ENABLED` | `true` | Enable tiered rate limiting & lockout |
+| `TRUST_PROXY` | `false` | `false`, `true` (1 hop), or positive integer hop count |
+| `RATE_LIMIT_API_WINDOW_MS` | `60000` | General `/api/*` + `/mcp` window (ms) |
+| `RATE_LIMIT_API_MAX` | `90` | General bucket max requests per window |
+| `RATE_LIMIT_HEAVY_WINDOW_MS` | `60000` | Heavy endpoints window (ms) |
+| `RATE_LIMIT_HEAVY_MAX` | `5` | Heavy bucket max requests per window |
+| `RATE_LIMIT_AUTH_WINDOW_MS` | `900000` | Failed `401` tracking window (ms) |
+| `RATE_LIMIT_AUTH_MAX_FAILURES` | `15` | Failed `401` count before lockout |
+| `RATE_LIMIT_AUTH_BLOCK_MS` | `900000` | Lockout duration after threshold (ms) |
