@@ -8,9 +8,10 @@ RUN npm install -g pnpm@11
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json tsconfig.json ./
 COPY packages/core/package.json ./packages/core/
 COPY packages/db/package.json ./packages/db/
+COPY apps/client/package.json ./apps/client/
 COPY apps/server/package.json ./apps/server/
 
-RUN pnpm install --frozen-lockfile --filter @ledger/server...
+RUN pnpm install --frozen-lockfile --filter . --filter @ledger/server...
 
 # Copy server and shared workspace sources (includes embedded core-rs WASM)
 COPY packages/core ./packages/core
