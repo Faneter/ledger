@@ -1,17 +1,14 @@
 import { createRequire } from 'node:module';
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite';
 import {
-  Decimal,
   toDecimal,
-  roundCny,
   formatCny,
-  formatRate,
   sumCny,
   equalsCny,
   getLocalTodayDateStr,
   BudgetPool,
   PoolType,
-  Category,
+  RolloverStrategy,
   MonthlyBudget,
   MonthlyBudgetStatusRow,
   ProjectTag,
@@ -20,15 +17,15 @@ import {
   TransactionAggregate,
   AllocationMode,
   RecurringRule,
+  CronCycle,
   SyncOpLogEntry,
   SyncConflict,
   HybridLogicalClock,
   mergeOpLogEntries,
   parseQuickInputDsl,
   allocateSplitDiscounts,
-  processMastercardFxLifecycle,
-  DEFAULT_FX_RATES,
   SplitItemInput,
+  DEFAULT_BUDGET_POOLS,
   type FullSyncBundle,
 } from '@ledger/core';
 import { SCHEMA_SQL, SEED_SQL } from './schema.js';
@@ -48,27 +45,211 @@ export type BatchTransactionEntry =
       tx_date?: string;
       amount: string;
       discount?: string;
-      category_id?: string;
-      budget_pool_id?: string;
+      budget_pool_id?: string | null;
       project_tag_id?: string | null;
       merchant_or_note: string;
-      currency?: string;
-      hold_amount_cny?: string;
-      fx_hold_ratio?: string;
-      fx_cashback_rate?: string;
+      recurring_rule_id?: number | null;
     };
+
+const LEGACY_FX_SETTING_KEYS = [
+  'fx_default_hold_ratio',
+  'fx_default_cashback_rate',
+  'fx_monthly_cashback_cap_cny',
+];
+
+const IGNORED_ENTITY_TYPES = new Set([
+  'CATEGORY',
+  'ACCOUNT',
+  'VOUCHER',
+  'FIXED_ASSET',
+]);
+
+function nextYearMonth(ym: string): string {
+  const [yStr, mStr] = ym.split('-');
+  let y = Number(yStr);
+  let m = Number(mStr) + 1;
+  if (m > 12) {
+    m = 1;
+    y += 1;
+  }
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}`;
+}
+
+export function normalizeIsoDateStrict(
+  raw: string | null | undefined,
+  opts?: { allowNull?: boolean; throwOnInvalid?: boolean }
+): string | null {
+  if (raw == null) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(trimmed);
+  if (!match) {
+    if (opts?.throwOnInvalid) {
+      throw new Error(`Invalid date "${trimmed}": expected YYYY-MM-DD`);
+    }
+    return null;
+  }
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (m < 1 || m > 12) {
+    if (opts?.throwOnInvalid) {
+      throw new Error(`Invalid month in date "${trimmed}"`);
+    }
+    return null;
+  }
+  const maxDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (d < 1 || d > maxDay) {
+    if (opts?.throwOnInvalid) {
+      throw new Error(`Invalid day in date "${trimmed}"`);
+    }
+    return null;
+  }
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function mergeKeywordStrings(...sources: Array<string | null | undefined>): string | null {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const src of sources) {
+    if (!src) continue;
+    for (const part of String(src).split(',')) {
+      const kw = part.trim();
+      if (!kw) continue;
+      const key = kw.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(kw);
+      }
+    }
+  }
+  return out.length > 0 ? out.join(',') : null;
+}
+
+function sanitizePoolType(raw: unknown): PoolType {
+  if (raw === 'FIXED' || raw === 'DAILY' || raw === 'FLEX' || raw === 'EMERGENCY') {
+    return raw;
+  }
+  return 'FLEX';
+}
+
+function sanitizeRolloverStrategy(raw: unknown): RolloverStrategy {
+  return raw === 'RESET' ? 'RESET' : 'ACCUMULATE';
+}
+
+function sanitizePoolId(raw: unknown): string | null {
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  if (s === 'POOL_FUND' || s === 'POOL_ASSET') return 'POOL_FLEX';
+  return s;
+}
+
+function computeHeaderDiscount(header: any): string {
+  if (header?.discount != null && header.discount !== '') {
+    return formatCny(header.discount);
+  }
+  const gross = toDecimal(header?.total_gross ?? 0);
+  const net = toDecimal(header?.total_net ?? 0);
+  return formatCny(gross.minus(net));
+}
+
+function normalizeLegacyTxPayload(raw: any): any {
+  if (!raw || typeof raw !== 'object') return raw;
+  const srcH = raw.header ?? raw;
+  const cleanHeader: Record<string, unknown> = {
+    id: srcH.id,
+    tx_date: srcH.tx_date,
+    tx_timestamp: srcH.tx_timestamp ?? srcH.created_at ?? `${srcH.tx_date}T00:00:00.000Z`,
+    tx_type: srcH.tx_type,
+    total_gross: formatCny(srcH.total_gross ?? 0),
+    discount: computeHeaderDiscount(srcH),
+    total_net: formatCny(srcH.total_net ?? 0),
+    allocation_mode: srcH.allocation_mode ?? 'SINGLE',
+    raw_input_text: srcH.raw_input_text ?? null,
+    merchant_or_note: srcH.merchant_or_note ?? null,
+    recurring_rule_id:
+      srcH.recurring_rule_id != null ? Number(srcH.recurring_rule_id) : null,
+    is_deleted: Boolean(srcH.is_deleted),
+    updated_hlc: srcH.updated_hlc ?? null,
+    created_at: srcH.created_at ?? srcH.tx_timestamp ?? `${srcH.tx_date}T00:00:00.000Z`,
+  };
+  const srcItems = Array.isArray(raw.items) ? raw.items : [];
+  const cleanItems = srcItems.map((it: any, idx: number) => ({
+    id: it.id,
+    header_id: it.header_id ?? it.tx_id ?? srcH.id,
+    item_index:
+      typeof it.item_index === 'number' && Number.isFinite(it.item_index)
+        ? it.item_index
+        : idx,
+    item_name: String(it.item_name ?? ''),
+    budget_pool_id: sanitizePoolId(it.budget_pool_id),
+    project_tag_id: it.project_tag_id ?? null,
+    item_gross: formatCny(it.item_gross ?? 0),
+    allocated_discount: formatCny(it.allocated_discount ?? 0),
+    item_net: formatCny(it.item_net ?? 0),
+    is_primary_item: Boolean(it.is_primary_item),
+    raw_formula_expr: it.raw_formula_expr ?? null,
+  }));
+  return { header: cleanHeader, items: cleanItems };
+}
 
 export class LedgerRepository {
   public readonly db: DatabaseSyncType;
   public readonly nodeId: string;
   public readonly hlc: HybridLogicalClock;
+  public didMigrateV2 = false;
   private txDepth = 0;
+
+  /**
+   * Read-only probe to check if an existing SQLite file on disk uses legacy v1 schema.
+   * Safe to call before constructing LedgerRepository (so the server can copy a safety backup first).
+   */
+  public static isLegacyV1DatabaseFile(dbPath: string): boolean {
+    if (!dbPath || dbPath === ':memory:') return false;
+    let probe: DatabaseSyncType | undefined;
+    try {
+      probe = new DatabaseSync(dbPath, { readOnly: true });
+      const tables = new Set(
+        (
+          probe
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .all() as Array<{ name: string }>
+        ).map((r) => r.name)
+      );
+      if (!tables.has('transaction_headers')) return false;
+      if (tables.has('categories')) return true;
+      const thCols = probe
+        .prepare('PRAGMA table_info(transaction_headers)')
+        .all() as Array<{ name: string }>;
+      if (
+        thCols.some((c) => c.name === 'platform_discount' || c.name === 'original_currency') ||
+        !thCols.some((c) => c.name === 'discount' || c.name === 'recurring_rule_id')
+      ) {
+        return true;
+      }
+      const mbCols = probe
+        .prepare('PRAGMA table_info(monthly_budgets)')
+        .all() as Array<{ name: string }>;
+      if (mbCols.some((c) => c.name === 'rollover_from_prev' || c.name === 'swept_to_fund')) {
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      try {
+        probe?.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
 
   constructor(dbPath = ':memory:', nodeId = 'local-node') {
     this.nodeId = nodeId;
     this.db = new DatabaseSync(dbPath);
 
-    // 启用外键约束与并发锁等待
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
     if (dbPath !== ':memory:') {
@@ -76,24 +257,30 @@ export class LedgerRepository {
       this.db.exec('PRAGMA synchronous = NORMAL;');
     }
 
-    // 初始化建表与种子数据
+    // If an existing v1 database is opened, run the v2 schema cleanup migration BEFORE
+    // executing SCHEMA_SQL (which creates indexes on v2 columns like recurring_rule_id).
+    this.ensureV2SchemaCleanupMigration();
     this.db.exec(SCHEMA_SQL);
-    this.ensureSchemaMigrations();
-    this.db.exec(SEED_SQL);
 
-    // 确定混合逻辑时钟初始水位
+    // Seed initial defaults only for a genuinely empty database so deleted rules/tags
+    // on migrated production databases are never resurrected.
+    const poolCountRow = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM budget_pools')
+      .get() as { cnt: number };
+    if (poolCountRow.cnt === 0) {
+      this.db.exec(SEED_SQL);
+    }
+
+    this.db
+      .prepare('INSERT OR IGNORE INTO schema_migrations (version, name) VALUES (?, ?)')
+      .run(2, '202612_v2_schema_cleanup');
+
     const maxHlcRow = this.db
       .prepare('SELECT MAX(hlc) as max_hlc FROM sync_oplog')
       .get() as { max_hlc: string | null } | undefined;
     this.hlc = new HybridLogicalClock(nodeId, maxHlcRow?.max_hlc ?? undefined);
   }
 
-  /**
-   * 可重入 SQLite 事务辅助函数：
-   * - 外层使用 BEGIN IMMEDIATE / COMMIT / ROLLBACK
-   * - 内层使用 SAVEPOINT / RELEASE / ROLLBACK TO SAVEPOINT
-   * - disableForeignKeys 仅在外层开启前切换（SQLite 在事务内会忽略 foreign_keys pragma）
-   */
   private runInTransaction<T>(
     fn: () => T,
     options?: { disableForeignKeys?: boolean }
@@ -111,7 +298,7 @@ export class LedgerRepository {
           this.db.exec(`ROLLBACK TO SAVEPOINT ${spName};`);
           this.db.exec(`RELEASE SAVEPOINT ${spName};`);
         } catch {
-          // ignore secondary rollback failure
+          // ignore
         }
         throw err;
       } finally {
@@ -133,7 +320,7 @@ export class LedgerRepository {
       try {
         this.db.exec('ROLLBACK;');
       } catch {
-        // ignore secondary rollback failure
+        // ignore
       }
       throw err;
     } finally {
@@ -144,538 +331,510 @@ export class LedgerRepository {
     }
   }
 
-  /**
-   * 对已存在的老 SQLite 数据库执行安全原地迁移：
-   * 1. 补齐新增列 (fx_cashback_rate)
-   * 2. 原地重建移除账户与卡包外键及字段 (accounts / vouchers / applied_voucher_id / VOUCHER_BUY / VOUCHER_EXPIRE / AUTO_INVEST)
-   * 3. 清理历史遗留表与同步记录，同时完整保留已有用户收支数据与 sync_meta.server_epoch_id
-   */
-  private ensureSchemaMigrations(): void {
-    const txCols = this.db
-      .prepare('PRAGMA table_info(transaction_headers)')
+  private getTableNames(): Set<string> {
+    const rows = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
       .all() as Array<{ name: string }>;
-    if (!txCols.some((c) => c.name === 'fx_cashback_rate')) {
-      this.db.exec(
-        'ALTER TABLE transaction_headers ADD COLUMN fx_cashback_rate NUMERIC(5, 4) DEFAULT NULL;'
-      );
+    return new Set(rows.map((r) => r.name));
+  }
+
+  private getColumnNames(table: string): Set<string> {
+    const rows = this.db
+      .prepare(`PRAGMA table_info(${table})`)
+      .all() as Array<{ name: string }>;
+    return new Set(rows.map((r) => r.name));
+  }
+
+  /**
+   * Idempotent in-place migration v1 -> v2 (202612_v2_schema_cleanup).
+   * Preserves all user transactions, pools, monthly base allocations, project tags,
+   * recurring rules, and non-FX settings while dropping legacy schema clutter.
+   */
+  private ensureV2SchemaCleanupMigration(): void {
+    const tables = this.getTableNames();
+    if (!tables.has('budget_pools') && !tables.has('transaction_headers')) {
+      return; // Brand new database
     }
 
-    const hasLegacyAccountColsInTx = txCols.some(
-      (c) => c.name === 'account_id' || c.name === 'target_account_id'
-    );
-    const hasAppliedVoucherColInTx = txCols.some(
-      (c) => c.name === 'applied_voucher_id'
-    );
-    const txHeaderMaster = this.db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transaction_headers'")
-      .get() as { sql: string } | undefined;
-    const hasLegacyTxTypeConstraint = Boolean(
-      txHeaderMaster?.sql?.includes('VOUCHER_BUY') ||
-        txHeaderMaster?.sql?.includes('VOUCHER_EXPIRE') ||
-        txHeaderMaster?.sql?.includes('TRANSFER')
-    );
-    const ruleCols = this.db
-      .prepare('PRAGMA table_info(recurring_rules)')
-      .all() as Array<{ name: string }>;
-    const hasLegacyAccountColsInRules = ruleCols.some(
-      (c) => c.name === 'account_id' || c.name === 'target_account_id'
-    );
-    const hasVouchersTable = Boolean(
-      this.db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'vouchers'")
-        .get()
-    );
-    const hasVoucherOps = Boolean(
-      this.db
-        .prepare("SELECT 1 FROM sync_oplog WHERE entity_type = 'VOUCHER' LIMIT 1")
-        .get()
-    );
-    const hasVoucherConflicts = Boolean(
-      this.db
-        .prepare("SELECT 1 FROM sync_conflicts WHERE conflict_type = 'VOUCHER_DOUBLE_SPEND' LIMIT 1")
-        .get()
-    );
-    const hasAccountsTable = Boolean(
-      this.db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'accounts'")
-        .get()
-    );
-    const hasAccountDashboardView = Boolean(
-      this.db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'view' AND name = 'v_account_dashboard'")
-        .get()
-    );
-    const hasFixedAssetsTable = Boolean(
-      this.db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'fixed_assets'")
-        .get()
-    );
-    const hasFixedAssetOps = Boolean(
-      this.db
-        .prepare("SELECT 1 FROM sync_oplog WHERE entity_type = 'FIXED_ASSET' LIMIT 1")
-        .get()
-    );
-    const budgetPoolMaster = this.db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'budget_pools'")
-      .get() as { sql: string } | undefined;
-    const hasLegacyCapitalAssetPoolConstraint = Boolean(
-      budgetPoolMaster?.sql?.includes('CAPITAL_ASSET')
-    );
-    const hasDeprecatedPools = Boolean(
-      this.db
-        .prepare("SELECT 1 FROM budget_pools WHERE id IN ('POOL_FUND', 'POOL_ASSET') LIMIT 1")
-        .get()
-    );
-    const ptCols = this.db
-      .prepare('PRAGMA table_info(projects_and_tags)')
-      .all() as Array<{ name: string }>;
-    const hasLinkedPoolColInPt = ptCols.some((c) => c.name === 'linked_pool_id');
-    const hasPtStartDate = ptCols.some((c) => c.name === 'start_date');
-    const hasPtEndDate = ptCols.some((c) => c.name === 'end_date');
+    const poolCols = tables.has('budget_pools') ? this.getColumnNames('budget_pools') : new Set<string>();
+    const mbCols = tables.has('monthly_budgets') ? this.getColumnNames('monthly_budgets') : new Set<string>();
+    const thCols = tables.has('transaction_headers') ? this.getColumnNames('transaction_headers') : new Set<string>();
+    const tiCols = tables.has('transaction_items') ? this.getColumnNames('transaction_items') : new Set<string>();
+    const rrCols = tables.has('recurring_rules') ? this.getColumnNames('recurring_rules') : new Set<string>();
 
-    if (
-      !hasLegacyAccountColsInTx &&
-      !hasAppliedVoucherColInTx &&
-      !hasLegacyTxTypeConstraint &&
-      !hasLegacyAccountColsInRules &&
-      !hasVouchersTable &&
-      !hasVoucherOps &&
-      !hasVoucherConflicts &&
-      !hasAccountsTable &&
-      !hasAccountDashboardView &&
-      !hasFixedAssetsTable &&
-      !hasFixedAssetOps &&
-      !hasLegacyCapitalAssetPoolConstraint &&
-      !hasDeprecatedPools &&
-      !hasLinkedPoolColInPt &&
-      hasPtStartDate &&
-      hasPtEndDate
-    ) {
-      this.ensurePhase1SyncAlignmentMigration();
+    const needsMigration =
+      tables.has('categories') ||
+      !poolCols.has('keywords') ||
+      mbCols.has('rollover_from_prev') ||
+      mbCols.has('reserved_fixed') ||
+      mbCols.has('swept_to_fund') ||
+      thCols.has('platform_discount') ||
+      thCols.has('payment_discount') ||
+      thCols.has('original_currency') ||
+      !thCols.has('discount') ||
+      !thCols.has('recurring_rule_id') ||
+      tiCols.has('category_id') ||
+      !tiCols.has('item_index') ||
+      rrCols.has('rule_type') ||
+      rrCols.has('currency') ||
+      rrCols.has('category_id') ||
+      rrCols.has('auto_reserve_budget');
+
+    if (!needsMigration) {
       return;
     }
 
-    this.db.exec('PRAGMA foreign_keys = OFF;');
-    try {
-      this.db.exec('BEGIN IMMEDIATE;');
-      try {
-        this.db.exec('DROP VIEW IF EXISTS v_account_dashboard;');
-        this.db.exec('DROP INDEX IF EXISTS idx_tx_headers_account;');
+    this.runInTransaction(
+      () => {
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS app_settings (
+              key                 VARCHAR(64) PRIMARY KEY,
+              value               TEXT NOT NULL,
+              updated_hlc         VARCHAR(64) DEFAULT NULL,
+              updated_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE TABLE IF NOT EXISTS schema_migrations (
+              version             INTEGER PRIMARY KEY,
+              name                VARCHAR(128) NOT NULL,
+              applied_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE TABLE IF NOT EXISTS sync_meta (
+              key                 VARCHAR(64) PRIMARY KEY,
+              value               TEXT NOT NULL
+          );
+          DROP VIEW IF EXISTS v_monthly_budget_status;
+          DROP INDEX IF EXISTS idx_tx_items_category;
+          DROP INDEX IF EXISTS idx_tx_headers_status;
+        `);
 
-        if (hasLegacyAccountColsInTx || hasAppliedVoucherColInTx || hasLegacyTxTypeConstraint) {
-          this.db.exec('DROP VIEW IF EXISTS v_monthly_budget_status;');
-          this.db.exec(`
-            CREATE TABLE transaction_headers_new (
-                id                  VARCHAR(36) PRIMARY KEY,
-                tx_date             DATE NOT NULL,
-                tx_timestamp        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                tx_type             VARCHAR(24) NOT NULL CHECK (tx_type IN (
-                                        'EXPENSE',
-                                        'INCOME'
-                                    )),
-                total_gross         NUMERIC(12, 2) NOT NULL,
-                platform_discount   NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
-                payment_discount    NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
-                total_net           NUMERIC(12, 2) NOT NULL,
-                allocation_mode     VARCHAR(20) NOT NULL DEFAULT 'PROPORTIONAL' CHECK (allocation_mode IN (
-                                        'SINGLE',
-                                        'PROPORTIONAL',
-                                        'PRIMARY_ITEM',
-                                        'MANUAL'
-                                    )),
-                original_currency   VARCHAR(8) NOT NULL DEFAULT 'CNY',
-                original_amount     NUMERIC(12, 2) DEFAULT NULL,
-                exchange_rate       NUMERIC(12, 6) DEFAULT 1.000000,
-                settlement_status   VARCHAR(20) NOT NULL DEFAULT 'SETTLED' CHECK (settlement_status IN (
-                                        'PENDING_HOLD',
-                                        'SETTLED',
-                                        'REFUNDED'
-                                    )),
-                hold_amount_cny     NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
-                fx_cashback_rate    NUMERIC(5, 4) DEFAULT NULL,
-                settled_at          TIMESTAMP DEFAULT NULL,
-                raw_input_text      TEXT,
-                merchant_or_note    TEXT,
-                is_deleted          INTEGER NOT NULL DEFAULT 0,
-                updated_hlc         VARCHAR(64) DEFAULT NULL,
-                created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-
-            INSERT INTO transaction_headers_new (
-                id, tx_date, tx_timestamp, tx_type,
-                total_gross, platform_discount, payment_discount, total_net,
-                allocation_mode, original_currency, original_amount, exchange_rate,
-                settlement_status, hold_amount_cny, fx_cashback_rate, settled_at,
-                raw_input_text, merchant_or_note,
-                is_deleted, updated_hlc, created_at
-            )
-            SELECT
-                id, tx_date, tx_timestamp, tx_type,
-                total_gross, platform_discount, payment_discount, total_net,
-                allocation_mode, original_currency, original_amount, exchange_rate,
-                settlement_status, hold_amount_cny, fx_cashback_rate, settled_at,
-                raw_input_text, merchant_or_note,
-                COALESCE(is_deleted, 0), updated_hlc, created_at
-            FROM transaction_headers
-            WHERE tx_type IN ('EXPENSE', 'INCOME');
-
-            DROP TABLE transaction_headers;
-            ALTER TABLE transaction_headers_new RENAME TO transaction_headers;
-            DELETE FROM transaction_items WHERE header_id NOT IN (SELECT id FROM transaction_headers);
-            CREATE INDEX IF NOT EXISTS idx_tx_headers_date ON transaction_headers(tx_date);
-            CREATE INDEX IF NOT EXISTS idx_tx_headers_status ON transaction_headers(settlement_status);
-          `);
+        // 1. Collect keywords from legacy categories table grouped by default_pool_id
+        const kwByPool = new Map<string, string[]>();
+        for (const dp of DEFAULT_BUDGET_POOLS) {
+          if (dp.keywords) kwByPool.set(dp.id, [dp.keywords]);
         }
-
-        if (hasLegacyAccountColsInRules) {
-          this.db.exec("DELETE FROM recurring_rules WHERE rule_type = 'AUTO_INVEST';");
-          this.db.exec(`
-            CREATE TABLE recurring_rules_new (
-                id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-                title               VARCHAR(64) NOT NULL,
-                rule_type           VARCHAR(24) NOT NULL CHECK (rule_type IN (
-                                        'FIXED_EXPENSE',
-                                        'FX_SUBSCRIPTION'
-                                    )),
-                cron_cycle          VARCHAR(16) NOT NULL CHECK (cron_cycle IN ('MONTHLY', 'YEARLY')),
-                trigger_day         SMALLINT NOT NULL,
-                currency            VARCHAR(8) NOT NULL DEFAULT 'CNY',
-                amount              NUMERIC(10, 2) NOT NULL,
-                category_id         VARCHAR(32) REFERENCES categories(id),
-                budget_pool_id      VARCHAR(32) REFERENCES budget_pools(id),
-                auto_reserve_budget BOOLEAN NOT NULL DEFAULT 1,
-                is_active           BOOLEAN NOT NULL DEFAULT 1
-            );
-
-            INSERT INTO recurring_rules_new (
-                id, title, rule_type, cron_cycle, trigger_day, currency, amount,
-                category_id, budget_pool_id, auto_reserve_budget, is_active
-            )
-            SELECT
-                id, title, rule_type, cron_cycle, trigger_day, currency, amount,
-                category_id, budget_pool_id, auto_reserve_budget, is_active
-            FROM recurring_rules;
-
-            DROP TABLE recurring_rules;
-            ALTER TABLE recurring_rules_new RENAME TO recurring_rules;
-          `);
-        }
-
-        this.db.exec('DROP TABLE IF EXISTS vouchers;');
-        this.db.exec("DELETE FROM sync_oplog WHERE entity_type = 'VOUCHER';");
-        this.db.exec("DELETE FROM sync_conflicts WHERE conflict_type = 'VOUCHER_DOUBLE_SPEND';");
-
-        if (hasLinkedPoolColInPt) {
-          const startExpr = hasPtStartDate ? 'start_date' : 'NULL';
-          const endExpr = hasPtEndDate ? 'end_date' : 'NULL';
-          this.db.exec(`
-            CREATE TABLE projects_and_tags_new (
-                id                  VARCHAR(32) PRIMARY KEY,
-                name                VARCHAR(64) NOT NULL UNIQUE,
-                tag_type            VARCHAR(24) NOT NULL CHECK (tag_type IN (
-                                        'PROJECT',
-                                        'SCENE',
-                                        'STOCK_CONSUME'
-                                    )),
-                target_budget       NUMERIC(10, 2) DEFAULT NULL,
-                start_date          DATE DEFAULT NULL,
-                end_date            DATE DEFAULT NULL,
-                is_active           BOOLEAN NOT NULL DEFAULT 1,
-                created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-
-            INSERT INTO projects_and_tags_new (
-                id, name, tag_type, target_budget, start_date, end_date, is_active, created_at
-            )
-            SELECT
-                id, name, tag_type, target_budget, ${startExpr}, ${endExpr}, is_active, created_at
-            FROM projects_and_tags;
-
-            DROP TABLE projects_and_tags;
-            ALTER TABLE projects_and_tags_new RENAME TO projects_and_tags;
-          `);
-        } else {
-          if (!hasPtStartDate) {
-            this.db.exec('ALTER TABLE projects_and_tags ADD COLUMN start_date DATE DEFAULT NULL;');
-          }
-          if (!hasPtEndDate) {
-            this.db.exec('ALTER TABLE projects_and_tags ADD COLUMN end_date DATE DEFAULT NULL;');
+        if (tables.has('categories')) {
+          const oldCats = this.db
+            .prepare('SELECT default_pool_id, keywords FROM categories ORDER BY sort_order ASC')
+            .all() as Array<{ default_pool_id: string | null; keywords: string | null }>;
+          for (const c of oldCats) {
+            const pid = sanitizePoolId(c.default_pool_id);
+            if (!pid || !c.keywords) continue;
+            const list = kwByPool.get(pid) ?? [];
+            list.push(c.keywords);
+            kwByPool.set(pid, list);
           }
         }
 
-        this.db.exec('DROP TABLE IF EXISTS fixed_assets;');
-        this.db.exec("DELETE FROM sync_oplog WHERE entity_type = 'FIXED_ASSET';");
-        this.db.exec('DROP TABLE IF EXISTS accounts;');
-        this.db.exec("DELETE FROM sync_oplog WHERE entity_type = 'ACCOUNT';");
+        // 2. Rebuild budget_pools
+        const oldPools = tables.has('budget_pools')
+          ? (this.db.prepare('SELECT * FROM budget_pools').all() as any[])
+          : [];
+        this.db.exec(`
+          DROP TABLE IF EXISTS budget_pools_new;
+          CREATE TABLE budget_pools_new (
+              id                  VARCHAR(32) PRIMARY KEY,
+              name                VARCHAR(64) NOT NULL,
+              pool_type           VARCHAR(24) NOT NULL CHECK (pool_type IN ('FIXED','DAILY','FLEX','EMERGENCY')),
+              is_monthly_budget   BOOLEAN NOT NULL DEFAULT 1,
+              rollover_strategy   VARCHAR(24) NOT NULL DEFAULT 'ACCUMULATE' CHECK (rollover_strategy IN ('ACCUMULATE','RESET')),
+              description         TEXT,
+              keywords            TEXT DEFAULT NULL,
+              sort_order          SMALLINT NOT NULL DEFAULT 100
+          );
+        `);
+        const insPool = this.db.prepare(`
+          INSERT OR REPLACE INTO budget_pools_new (
+            id, name, pool_type, is_monthly_budget, rollover_strategy, description, keywords, sort_order
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const p of oldPools) {
+          if (p.id === 'POOL_FUND' || p.id === 'POOL_ASSET') continue;
+          const mergedKw = mergeKeywordStrings(p.keywords, ...(kwByPool.get(p.id) ?? []));
+          insPool.run(
+            p.id,
+            p.name,
+            sanitizePoolType(p.pool_type),
+            p.is_monthly_budget ? 1 : 0,
+            sanitizeRolloverStrategy(p.rollover_strategy),
+            p.description ?? null,
+            mergedKw,
+            p.sort_order ?? 100
+          );
+        }
+        this.db.exec('DROP TABLE IF EXISTS budget_pools; ALTER TABLE budget_pools_new RENAME TO budget_pools;');
 
-        if (hasLegacyCapitalAssetPoolConstraint) {
-          this.db.exec('DROP VIEW IF EXISTS v_monthly_budget_status;');
+        // 3. Rebuild monthly_budgets
+        const oldMbs = tables.has('monthly_budgets')
+          ? (this.db.prepare('SELECT * FROM monthly_budgets').all() as any[])
+          : [];
+        this.db.exec(`
+          DROP TABLE IF EXISTS monthly_budgets_new;
+          CREATE TABLE monthly_budgets_new (
+              id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+              year_month          CHAR(7) NOT NULL,
+              pool_id             VARCHAR(32) NOT NULL REFERENCES budget_pools(id),
+              base_allocation     NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+              note                TEXT,
+              UNIQUE (year_month, pool_id)
+          );
+        `);
+        const insMb = this.db.prepare(`
+          INSERT OR IGNORE INTO monthly_budgets_new (year_month, pool_id, base_allocation, note)
+          VALUES (?, ?, ?, ?)
+        `);
+        for (const mb of oldMbs) {
+          const pid = sanitizePoolId(mb.pool_id);
+          if (!pid) continue;
+          insMb.run(mb.year_month, pid, formatCny(mb.base_allocation ?? 0), mb.note ?? null);
+        }
+        this.db.exec('DROP TABLE IF EXISTS monthly_budgets; ALTER TABLE monthly_budgets_new RENAME TO monthly_budgets;');
+
+        // 4. Rebuild/normalize projects_and_tags (strict YYYY-MM-DD dates)
+        const oldTags = tables.has('projects_and_tags')
+          ? (this.db.prepare('SELECT * FROM projects_and_tags').all() as any[])
+          : [];
+        this.db.exec(`
+          DROP TABLE IF EXISTS projects_and_tags_new;
+          CREATE TABLE projects_and_tags_new (
+              id                  VARCHAR(32) PRIMARY KEY,
+              name                VARCHAR(64) NOT NULL UNIQUE,
+              tag_type            VARCHAR(24) NOT NULL CHECK (tag_type IN ('PROJECT','SCENE','STOCK_CONSUME','OFFSET')),
+              target_budget       NUMERIC(10, 2) DEFAULT NULL,
+              start_date          DATE DEFAULT NULL,
+              end_date            DATE DEFAULT NULL,
+              is_active           BOOLEAN NOT NULL DEFAULT 1,
+              created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+        `);
+        const insTag = this.db.prepare(`
+          INSERT OR REPLACE INTO projects_and_tags_new (
+            id, name, tag_type, target_budget, start_date, end_date, is_active, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const t of oldTags) {
+          insTag.run(
+            t.id,
+            t.name,
+            t.tag_type ?? 'PROJECT',
+            t.target_budget != null ? formatCny(t.target_budget) : null,
+            normalizeIsoDateStrict(t.start_date),
+            normalizeIsoDateStrict(t.end_date),
+            t.is_active ? 1 : 0,
+            t.created_at ?? new Date().toISOString()
+          );
+        }
+        this.db.exec('DROP TABLE IF EXISTS projects_and_tags; ALTER TABLE projects_and_tags_new RENAME TO projects_and_tags;');
+
+        // 5. Rebuild recurring_rules
+        const oldRules = tables.has('recurring_rules')
+          ? (this.db.prepare('SELECT * FROM recurring_rules').all() as any[])
+          : [];
+        this.db.exec(`
+          DROP TABLE IF EXISTS recurring_rules_new;
+          CREATE TABLE recurring_rules_new (
+              id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+              title               VARCHAR(64) NOT NULL,
+              cron_cycle          VARCHAR(16) NOT NULL CHECK (cron_cycle IN ('MONTHLY', 'YEARLY')),
+              trigger_day         SMALLINT NOT NULL,
+              amount              NUMERIC(10, 2) NOT NULL,
+              budget_pool_id      VARCHAR(32) REFERENCES budget_pools(id),
+              is_active           BOOLEAN NOT NULL DEFAULT 1
+          );
+        `);
+        const insRule = this.db.prepare(`
+          INSERT OR REPLACE INTO recurring_rules_new (
+            id, title, cron_cycle, trigger_day, amount, budget_pool_id, is_active
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const r of oldRules) {
+          if (r.rule_type === 'AUTO_INVEST') continue;
+          insRule.run(
+            r.id,
+            r.title,
+            r.cron_cycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY',
+            Math.min(31, Math.max(1, Number(r.trigger_day ?? 1))),
+            formatCny(r.amount ?? 0),
+            sanitizePoolId(r.budget_pool_id),
+            r.is_active ? 1 : 0
+          );
+        }
+        this.db.exec('DROP TABLE IF EXISTS recurring_rules; ALTER TABLE recurring_rules_new RENAME TO recurring_rules;');
+
+        // 6. Rebuild transaction_headers (single discount = total_gross - total_net, no FX cols)
+        const oldHeaders = tables.has('transaction_headers')
+          ? (this.db.prepare('SELECT * FROM transaction_headers').all() as any[])
+          : [];
+        this.db.exec(`
+          DROP TABLE IF EXISTS transaction_headers_new;
+          CREATE TABLE transaction_headers_new (
+              id                  VARCHAR(36) PRIMARY KEY,
+              tx_date             DATE NOT NULL,
+              tx_timestamp        TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              tx_type             VARCHAR(24) NOT NULL CHECK (tx_type IN ('EXPENSE','INCOME')),
+              total_gross         NUMERIC(12, 2) NOT NULL,
+              discount            NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+              total_net           NUMERIC(12, 2) NOT NULL,
+              allocation_mode     VARCHAR(20) NOT NULL DEFAULT 'PROPORTIONAL' CHECK (allocation_mode IN ('SINGLE','PROPORTIONAL','PRIMARY_ITEM','MANUAL')),
+              raw_input_text      TEXT,
+              merchant_or_note    TEXT,
+              recurring_rule_id   INTEGER DEFAULT NULL REFERENCES recurring_rules(id) ON DELETE SET NULL,
+              is_deleted          INTEGER NOT NULL DEFAULT 0,
+              updated_hlc         VARCHAR(64) DEFAULT NULL,
+              created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+        `);
+        const insHeader = this.db.prepare(`
+          INSERT OR REPLACE INTO transaction_headers_new (
+            id, tx_date, tx_timestamp, tx_type, total_gross, discount, total_net,
+            allocation_mode, raw_input_text, merchant_or_note, recurring_rule_id,
+            is_deleted, updated_hlc, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        const validTxIds = new Set<string>();
+        for (const h of oldHeaders) {
+          if (h.tx_type !== 'EXPENSE' && h.tx_type !== 'INCOME') continue;
+          const gross = toDecimal(h.total_gross ?? 0);
+          const net = toDecimal(h.total_net ?? 0);
+          const discount =
+            h.discount != null && h.discount !== '' && !thCols.has('platform_discount')
+              ? formatCny(h.discount)
+              : formatCny(gross.minus(net));
+          const mode = ['SINGLE', 'PROPORTIONAL', 'PRIMARY_ITEM', 'MANUAL'].includes(
+            h.allocation_mode
+          )
+            ? h.allocation_mode
+            : 'SINGLE';
+          insHeader.run(
+            h.id,
+            normalizeIsoDateStrict(h.tx_date) ?? h.tx_date,
+            h.tx_timestamp ?? h.created_at ?? `${h.tx_date}T00:00:00.000Z`,
+            h.tx_type,
+            formatCny(gross),
+            discount,
+            formatCny(net),
+            mode,
+            h.raw_input_text ?? null,
+            h.merchant_or_note ?? null,
+            h.recurring_rule_id != null ? Number(h.recurring_rule_id) : null,
+            h.is_deleted ? 1 : 0,
+            h.updated_hlc ?? null,
+            h.created_at ?? h.tx_timestamp ?? `${h.tx_date}T00:00:00.000Z`
+          );
+          validTxIds.add(h.id);
+        }
+        this.db.exec('DROP TABLE IF EXISTS transaction_headers; ALTER TABLE transaction_headers_new RENAME TO transaction_headers;');
+
+        // 7. Rebuild transaction_items (drop category_id)
+        const oldItems = tables.has('transaction_items')
+          ? (this.db.prepare('SELECT * FROM transaction_items ORDER BY header_id ASC, id ASC').all() as any[])
+          : [];
+        this.db.exec(`
+          DROP TABLE IF EXISTS transaction_items_new;
+          CREATE TABLE transaction_items_new (
+              id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+              header_id           VARCHAR(36) NOT NULL REFERENCES transaction_headers(id) ON DELETE CASCADE,
+              item_index          INTEGER NOT NULL DEFAULT 0,
+              item_name           VARCHAR(128) NOT NULL,
+              budget_pool_id      VARCHAR(32) DEFAULT NULL REFERENCES budget_pools(id),
+              project_tag_id      VARCHAR(32) REFERENCES projects_and_tags(id),
+              item_gross          NUMERIC(12, 2) NOT NULL,
+              allocated_discount  NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+              item_net            NUMERIC(12, 2) NOT NULL,
+              is_primary_item     BOOLEAN NOT NULL DEFAULT 0,
+              raw_formula_expr    VARCHAR(64) DEFAULT NULL
+          );
+        `);
+        const insItem = this.db.prepare(`
+          INSERT INTO transaction_items_new (
+            id, header_id, item_index, item_name, budget_pool_id, project_tag_id,
+            item_gross, allocated_discount, item_net, is_primary_item, raw_formula_expr
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        const idxCounterByHeader = new Map<string, number>();
+        for (const it of oldItems) {
+          if (!validTxIds.has(it.header_id)) continue;
+          const nextIdx = idxCounterByHeader.get(it.header_id) ?? 0;
+          const itemIndex =
+            tiCols.has('item_index') && typeof it.item_index === 'number'
+              ? it.item_index
+              : nextIdx;
+          idxCounterByHeader.set(it.header_id, nextIdx + 1);
+          insItem.run(
+            it.id,
+            it.header_id,
+            itemIndex,
+            it.item_name,
+            sanitizePoolId(it.budget_pool_id),
+            it.project_tag_id ?? null,
+            formatCny(it.item_gross ?? 0),
+            formatCny(it.allocated_discount ?? 0),
+            formatCny(it.item_net ?? 0),
+            it.is_primary_item ? 1 : 0,
+            it.raw_formula_expr ?? null
+          );
+        }
+        this.db.exec('DROP TABLE IF EXISTS transaction_items; ALTER TABLE transaction_items_new RENAME TO transaction_items;');
+
+        // 8. Drop legacy categories / accounts / vouchers tables if present
+        this.db.exec(`
+          DROP TABLE IF EXISTS categories;
+          DROP TABLE IF EXISTS vouchers;
+          DROP TABLE IF EXISTS accounts;
+          DROP TABLE IF EXISTS fixed_assets;
+        `);
+
+        // 9. Prune FX settings keys
+        const delSetting = this.db.prepare('DELETE FROM app_settings WHERE key = ?');
+        for (const k of LEGACY_FX_SETTING_KEYS) {
+          delSetting.run(k);
+        }
+
+        // 10. Clean legacy sync_oplog entries & rotate server_epoch_id if DB had user rows
+        if (tables.has('sync_oplog')) {
           this.db.exec(`
-            CREATE TABLE budget_pools_new (
-                id                  VARCHAR(32) PRIMARY KEY,
-                name                VARCHAR(64) NOT NULL,
-                pool_type           VARCHAR(24) NOT NULL CHECK (pool_type IN (
-                                        'FIXED',
-                                        'DAILY',
-                                        'FLEX',
-                                        'EMERGENCY',
-                                        'SINKING_FUND'
-                                    )),
-                is_monthly_budget   BOOLEAN NOT NULL DEFAULT 1,
-                rollover_strategy   VARCHAR(24) NOT NULL DEFAULT 'ACCUMULATE' CHECK (rollover_strategy IN (
-                                        'ACCUMULATE',
-                                        'RESET',
-                                        'SWEEP_TO_FUND'
-                                    )),
-                description         TEXT,
-                sort_order          SMALLINT NOT NULL DEFAULT 100
-            );
+            DELETE FROM sync_oplog
+            WHERE entity_type IN ('CATEGORY','ACCOUNT','VOUCHER','FIXED_ASSET');
+          `);
+          // Rewrite legacy TRANSACTION / BUDGET_POOL / MONTHLY_BUDGET / RECURRING_RULE oplog payloads
+          const ops = this.db
+            .prepare('SELECT hlc, entity_type, payload_json FROM sync_oplog')
+            .all() as Array<{ hlc: string; entity_type: string; payload_json: string }>;
+          const updOp = this.db.prepare('UPDATE sync_oplog SET payload_json = ? WHERE hlc = ?');
+          for (const op of ops) {
+            try {
+              const p = JSON.parse(op.payload_json);
+              if (op.entity_type === 'TRANSACTION') {
+                updOp.run(JSON.stringify(normalizeLegacyTxPayload(p)), op.hlc);
+              } else if (op.entity_type === 'MONTHLY_BUDGET' || op.entity_type === 'BUDGET') {
+                if (p && typeof p === 'object') {
+                  delete p.rollover_from_prev;
+                  delete p.reserved_fixed;
+                  delete p.swept_to_fund;
+                  updOp.run(JSON.stringify(p), op.hlc);
+                }
+              } else if (op.entity_type === 'RECURRING_RULE') {
+                if (p && typeof p === 'object') {
+                  delete p.rule_type;
+                  delete p.currency;
+                  delete p.category_id;
+                  delete p.auto_reserve_budget;
+                  updOp.run(JSON.stringify(p), op.hlc);
+                }
+              } else if (op.entity_type === 'BUDGET_POOL') {
+                if (p && typeof p === 'object') {
+                  p.pool_type = sanitizePoolType(p.pool_type);
+                  p.rollover_strategy = sanitizeRolloverStrategy(p.rollover_strategy);
+                  updOp.run(JSON.stringify(p), op.hlc);
+                }
+              }
+            } catch {
+              // skip unparseable legacy payload
+            }
+          }
+        }
+        if (tables.has('sync_conflicts')) {
+          this.db.exec(`
+            DELETE FROM sync_conflicts
+            WHERE conflict_type IN ('VOUCHER_DOUBLE_SPEND','CONCURRENT_FX_SETTLE');
+          `);
+        }
 
-            INSERT INTO budget_pools_new (
-                id, name, pool_type, is_monthly_budget, rollover_strategy, description, sort_order
+        if (validTxIds.size > 0) {
+          const newEpoch = `epoch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          this.db
+            .prepare(
+              "INSERT INTO sync_meta (key, value) VALUES ('server_epoch_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
             )
-            SELECT
-                id,
-                name,
-                CASE WHEN pool_type = 'CAPITAL_ASSET' THEN 'FLEX' ELSE pool_type END,
-                is_monthly_budget,
-                rollover_strategy,
-                description,
-                sort_order
-            FROM budget_pools;
-
-            DROP TABLE budget_pools;
-            ALTER TABLE budget_pools_new RENAME TO budget_pools;
-          `);
+            .run(newEpoch);
         }
-
-        // 清理未被引用的废置预算池 (POOL_FUND / POOL_ASSET)
-        this.db.exec(`
-          UPDATE categories SET default_pool_id = 'POOL_FLEX' WHERE default_pool_id IN ('POOL_FUND', 'POOL_ASSET');
-        `);
-        const refItems = (
-          this.db
-            .prepare("SELECT COUNT(*) AS cnt FROM transaction_items WHERE budget_pool_id IN ('POOL_FUND', 'POOL_ASSET')")
-            .get() as { cnt: number }
-        ).cnt;
-        const refRules = (
-          this.db
-            .prepare("SELECT COUNT(*) AS cnt FROM recurring_rules WHERE budget_pool_id IN ('POOL_FUND', 'POOL_ASSET')")
-            .get() as { cnt: number }
-        ).cnt;
-
-        if (refItems === 0 && refRules === 0) {
-          this.db.exec(`
-            DELETE FROM monthly_budgets WHERE pool_id IN ('POOL_FUND', 'POOL_ASSET');
-            DELETE FROM budget_pools WHERE id IN ('POOL_FUND', 'POOL_ASSET');
-            DELETE FROM sync_oplog WHERE entity_type = 'BUDGET_POOL' AND entity_id IN ('POOL_FUND', 'POOL_ASSET');
-            DELETE FROM sync_oplog WHERE entity_type = 'MONTHLY_BUDGET' AND (entity_id LIKE '%:POOL_FUND' OR entity_id LIKE '%:POOL_ASSET');
-          `);
-        }
-
-        // 重建视图以防止重建 transaction_headers 后视图丢失或失效
-        this.db.exec(`
-          CREATE VIEW IF NOT EXISTS v_monthly_budget_status AS
-          SELECT 
-              mb.year_month,
-              bp.id AS pool_id,
-              bp.name AS pool_name,
-              bp.pool_type,
-              mb.base_allocation,
-              mb.rollover_from_prev,
-              (mb.base_allocation + mb.rollover_from_prev) AS total_available_budget,
-              mb.reserved_fixed,
-              COALESCE(SUM(ti.item_gross), 0.00) AS spent_gross,
-              COALESCE(SUM(ti.allocated_discount), 0.00) AS total_saved_discount,
-              COALESCE(SUM(ti.item_net), 0.00) AS spent_net,
-              (mb.base_allocation + mb.rollover_from_prev - mb.swept_to_fund - COALESCE(SUM(ti.item_net), 0.00)) AS remaining_budget
-          FROM monthly_budgets mb
-          JOIN budget_pools bp ON mb.pool_id = bp.id
-          LEFT JOIN transaction_headers th 
-              ON strftime('%Y-%m', th.tx_date) = mb.year_month 
-              AND th.tx_type = 'EXPENSE'
-              AND th.is_deleted = 0
-          LEFT JOIN transaction_items ti 
-              ON ti.header_id = th.id 
-              AND ti.budget_pool_id = bp.id
-              AND (ti.project_tag_id IS NULL OR bp.is_monthly_budget = 0)
-          GROUP BY mb.year_month, bp.id, bp.name, bp.pool_type, mb.base_allocation, mb.rollover_from_prev, mb.reserved_fixed, mb.swept_to_fund
-          ORDER BY mb.year_month DESC, bp.sort_order ASC;
-        `);
 
         const fkErrors = this.db.prepare('PRAGMA foreign_key_check').all();
         if (fkErrors.length > 0) {
           throw new Error(
-            `Schema migration foreign key check failed: ${JSON.stringify(fkErrors)}`
+            `v2 schema migration foreign key check failed: ${JSON.stringify(fkErrors)}`
           );
         }
 
-        this.db.exec('COMMIT;');
-      } catch (err) {
-        this.db.exec('ROLLBACK;');
-        throw err;
+        this.didMigrateV2 = true;
+      },
+      { disableForeignKeys: true }
+    );
+  }
+
+  private assertConservationLaw(agg: {
+    header: { tx_type: string; total_gross: string; discount: string; total_net: string };
+    items: Array<{ item_gross: string; allocated_discount: string; item_net: string }>;
+  }): void {
+    const h = agg.header;
+    if (h.tx_type !== 'EXPENSE') return;
+    const expectedNet = formatCny(toDecimal(h.total_gross).minus(toDecimal(h.discount)));
+    if (!equalsCny(expectedNet, h.total_net)) {
+      throw new Error(
+        `Header conservation violation: gross (${h.total_gross}) - discount (${h.discount}) != net (${h.total_net})`
+      );
+    }
+    if (agg.items.length > 0) {
+      const sumGross = formatCny(sumCny(agg.items.map((it) => it.item_gross)));
+      const sumDisc = formatCny(sumCny(agg.items.map((it) => it.allocated_discount)));
+      const sumNet = formatCny(sumCny(agg.items.map((it) => it.item_net)));
+      if (!equalsCny(sumGross, h.total_gross)) {
+        throw new Error(
+          `Conservation violation: sum(item_gross)=${sumGross} != total_gross=${h.total_gross}`
+        );
       }
-    } finally {
-      this.db.exec('PRAGMA foreign_keys = ON;');
+      if (!equalsCny(sumDisc, h.discount)) {
+        throw new Error(
+          `Conservation violation: sum(allocated_discount)=${sumDisc} != discount=${h.discount}`
+        );
+      }
+      if (!equalsCny(sumNet, h.total_net)) {
+        throw new Error(
+          `Conservation violation: sum(item_net)=${sumNet} != total_net=${h.total_net}`
+        );
+      }
     }
-
-    this.ensurePhase1SyncAlignmentMigration();
   }
 
-  /**
-   * 阶段 1 版本化原地迁移 (v1: 202612_flutter_sync_alignment)：
-   * - transaction_items.category_id / budget_pool_id 改为可空，并补齐 item_index 列与 idx_tx_items_header 索引
-   * - projects_and_tags.tag_type CHECK 约束补齐 'OFFSET'
-   * - 确保 app_settings 与 schema_migrations 存在并登记版本 1
-   */
-  private ensurePhase1SyncAlignmentMigration(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS app_settings (
-          key                 VARCHAR(64) PRIMARY KEY,
-          value               TEXT NOT NULL,
-          updated_hlc         VARCHAR(64) DEFAULT NULL,
-          updated_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-      );
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-          version             INTEGER PRIMARY KEY,
-          name                VARCHAR(128) NOT NULL,
-          applied_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-      );
-    `);
+  // ==========================================================================
+  // Dynamic Derived Monthly Rollover (Plan 2)
+  // ==========================================================================
 
-    const itemCols = this.db
-      .prepare('PRAGMA table_info(transaction_items)')
-      .all() as Array<{ name: string; notnull: number }>;
-    const catCol = itemCols.find((c) => c.name === 'category_id');
-    const poolCol = itemCols.find((c) => c.name === 'budget_pool_id');
-    const hasItemIndex = itemCols.some((c) => c.name === 'item_index');
-    const needsItemRebuild =
-      catCol?.notnull === 1 || poolCol?.notnull === 1 || !hasItemIndex;
+  private getPoolSpentByMonth(): Map<string, { gross: string; discount: string; net: string }> {
+    const rows = this.db
+      .prepare(`
+        SELECT
+          strftime('%Y-%m', th.tx_date) AS ym,
+          ti.budget_pool_id AS pool_id,
+          COALESCE(SUM(ti.item_gross), 0.00) AS spent_gross,
+          COALESCE(SUM(ti.allocated_discount), 0.00) AS saved_discount,
+          COALESCE(SUM(ti.item_net), 0.00) AS spent_net
+        FROM transaction_headers th
+        JOIN transaction_items ti ON ti.header_id = th.id
+        JOIN budget_pools bp ON bp.id = ti.budget_pool_id
+        WHERE th.is_deleted = 0
+          AND th.tx_type = 'EXPENSE'
+          AND (ti.project_tag_id IS NULL OR bp.is_monthly_budget = 0)
+        GROUP BY ym, ti.budget_pool_id
+      `)
+      .all() as Array<{
+      ym: string;
+      pool_id: string;
+      spent_gross: number;
+      saved_discount: number;
+      spent_net: number;
+    }>;
 
-    const ptMaster = this.db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'projects_and_tags'")
-      .get() as { sql: string } | undefined;
-    const needsPtRebuild = Boolean(ptMaster?.sql && !ptMaster.sql.includes("'OFFSET'"));
-
-    if (needsItemRebuild || needsPtRebuild) {
-      this.runInTransaction(
-        () => {
-          this.db.exec('DROP VIEW IF EXISTS v_monthly_budget_status;');
-          if (needsItemRebuild) {
-            const itemIndexExpr = hasItemIndex ? 'COALESCE(item_index, 0)' : '0';
-            this.db.exec(`
-              CREATE TABLE transaction_items_new (
-                  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-                  header_id           VARCHAR(36) NOT NULL REFERENCES transaction_headers(id) ON DELETE CASCADE,
-                  item_index          INTEGER NOT NULL DEFAULT 0,
-                  item_name           VARCHAR(128) NOT NULL,
-                  category_id         VARCHAR(32) DEFAULT NULL REFERENCES categories(id),
-                  budget_pool_id      VARCHAR(32) DEFAULT NULL REFERENCES budget_pools(id),
-                  project_tag_id      VARCHAR(32) REFERENCES projects_and_tags(id),
-                  item_gross          NUMERIC(12, 2) NOT NULL,
-                  allocated_discount  NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
-                  item_net            NUMERIC(12, 2) NOT NULL,
-                  is_primary_item     BOOLEAN NOT NULL DEFAULT 0,
-                  raw_formula_expr    VARCHAR(64) DEFAULT NULL
-              );
-
-              INSERT INTO transaction_items_new (
-                  id, header_id, item_index, item_name, category_id, budget_pool_id, project_tag_id,
-                  item_gross, allocated_discount, item_net, is_primary_item, raw_formula_expr
-              )
-              SELECT
-                  id, header_id, ${itemIndexExpr}, item_name, category_id, budget_pool_id, project_tag_id,
-                  item_gross, allocated_discount, item_net, is_primary_item, raw_formula_expr
-              FROM transaction_items;
-
-              DROP TABLE transaction_items;
-              ALTER TABLE transaction_items_new RENAME TO transaction_items;
-              CREATE INDEX IF NOT EXISTS idx_tx_items_header ON transaction_items(header_id);
-              CREATE INDEX IF NOT EXISTS idx_tx_items_pool ON transaction_items(budget_pool_id);
-              CREATE INDEX IF NOT EXISTS idx_tx_items_category ON transaction_items(category_id);
-              CREATE INDEX IF NOT EXISTS idx_tx_items_project ON transaction_items(project_tag_id);
-            `);
-          }
-
-          if (needsPtRebuild) {
-            this.db.exec(`
-              CREATE TABLE projects_and_tags_new (
-                  id                  VARCHAR(32) PRIMARY KEY,
-                  name                VARCHAR(64) NOT NULL UNIQUE,
-                  tag_type            VARCHAR(24) NOT NULL CHECK (tag_type IN (
-                                          'PROJECT',
-                                          'SCENE',
-                                          'STOCK_CONSUME',
-                                          'OFFSET'
-                                      )),
-                  target_budget       NUMERIC(10, 2) DEFAULT NULL,
-                  start_date          DATE DEFAULT NULL,
-                  end_date            DATE DEFAULT NULL,
-                  is_active           BOOLEAN NOT NULL DEFAULT 1,
-                  created_at          TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-              );
-
-              INSERT INTO projects_and_tags_new (
-                  id, name, tag_type, target_budget, start_date, end_date, is_active, created_at
-              )
-              SELECT
-                  id, name, tag_type, target_budget, start_date, end_date, is_active, created_at
-              FROM projects_and_tags;
-
-              DROP TABLE projects_and_tags;
-              ALTER TABLE projects_and_tags_new RENAME TO projects_and_tags;
-            `);
-          }
-
-          this.db.exec(`
-            CREATE VIEW IF NOT EXISTS v_monthly_budget_status AS
-            SELECT 
-                mb.year_month,
-                bp.id AS pool_id,
-                bp.name AS pool_name,
-                bp.pool_type,
-                mb.base_allocation,
-                mb.rollover_from_prev,
-                (mb.base_allocation + mb.rollover_from_prev) AS total_available_budget,
-                mb.reserved_fixed,
-                COALESCE(SUM(ti.item_gross), 0.00) AS spent_gross,
-                COALESCE(SUM(ti.allocated_discount), 0.00) AS total_saved_discount,
-                COALESCE(SUM(ti.item_net), 0.00) AS spent_net,
-                (mb.base_allocation + mb.rollover_from_prev - mb.swept_to_fund - COALESCE(SUM(ti.item_net), 0.00)) AS remaining_budget
-            FROM monthly_budgets mb
-            JOIN budget_pools bp ON mb.pool_id = bp.id
-            LEFT JOIN transaction_headers th 
-                ON strftime('%Y-%m', th.tx_date) = mb.year_month 
-                AND th.tx_type = 'EXPENSE'
-                AND th.is_deleted = 0
-            LEFT JOIN transaction_items ti 
-                ON ti.header_id = th.id 
-                AND ti.budget_pool_id = bp.id
-                AND (ti.project_tag_id IS NULL OR bp.is_monthly_budget = 0)
-            GROUP BY mb.year_month, bp.id, bp.name, bp.pool_type, mb.base_allocation, mb.rollover_from_prev, mb.reserved_fixed, mb.swept_to_fund
-            ORDER BY mb.year_month DESC, bp.sort_order ASC;
-          `);
-
-          const fkErrors = this.db.prepare('PRAGMA foreign_key_check').all();
-          if (fkErrors.length > 0) {
-            throw new Error(
-              `Phase 1 migration foreign key check failed: ${JSON.stringify(fkErrors)}`
-            );
-          }
-        },
-        { disableForeignKeys: true }
-      );
+    const map = new Map<string, { gross: string; discount: string; net: string }>();
+    for (const r of rows) {
+      map.set(`${r.ym}|${r.pool_id}`, {
+        gross: formatCny(r.spent_gross),
+        discount: formatCny(r.saved_discount),
+        net: formatCny(r.spent_net),
+      });
     }
-
-    this.db.exec('CREATE INDEX IF NOT EXISTS idx_tx_items_header ON transaction_items(header_id);');
-    this.db
-      .prepare('INSERT OR IGNORE INTO schema_migrations (version, name) VALUES (?, ?)')
-      .run(1, '202612_flutter_sync_alignment');
+    return map;
   }
 
-  /**
-   * 获取月度预算池执行水位与剩余额度看板 (v_monthly_budget_status)
-   */
   public getMonthlyBudgetStatus(
     yearMonth: string,
     currentDateStr?: string
@@ -686,36 +845,104 @@ export class LedgerRepository {
     totalMonthlySpent: string;
     totalMonthlySaved: string;
   } {
-    const rows = this.db
-      .prepare(
-        'SELECT * FROM v_monthly_budget_status WHERE year_month = ? ORDER BY pool_id ASC'
-      )
-      .all(yearMonth) as any[];
+    const allPools = (
+      this.db.prepare('SELECT * FROM budget_pools ORDER BY id ASC').all() as any[]
+    ).map((p) => ({
+      ...p,
+      is_monthly_budget: Boolean(p.is_monthly_budget),
+      pool_type: sanitizePoolType(p.pool_type),
+      rollover_strategy: sanitizeRolloverStrategy(p.rollover_strategy),
+    })) as BudgetPool[];
 
-    const pools: MonthlyBudgetStatusRow[] = rows.map((r) => ({
-      year_month: String(r.year_month),
-      pool_id: String(r.pool_id),
-      pool_name: String(r.pool_name),
-      pool_type: r.pool_type as PoolType,
-      base_allocation: formatCny(r.base_allocation),
-      rollover_from_prev: formatCny(r.rollover_from_prev),
-      total_available_budget: formatCny(r.total_available_budget),
-      reserved_fixed: formatCny(r.reserved_fixed),
-      spent_gross: formatCny(r.spent_gross),
-      total_saved_discount: formatCny(r.total_saved_discount),
-      spent_net: formatCny(r.spent_net),
-      remaining_budget: formatCny(r.remaining_budget),
-    }));
+    const mbRows = this.db
+      .prepare('SELECT year_month, pool_id, base_allocation FROM monthly_budgets ORDER BY year_month ASC')
+      .all() as Array<{ year_month: string; pool_id: string; base_allocation: number }>;
 
-    // PRD 2.1 高频生活池动态日均可用额度计算
-    // 今日剩余日均可用额度 = (高频池月度总可用额 - 本月累计已用净额) / 本月剩余天数（含今日）
+    const baseByKey = new Map<string, string>();
+    let earliestYm: string | null = null;
+    for (const r of mbRows) {
+      baseByKey.set(`${r.year_month}|${r.pool_id}`, formatCny(r.base_allocation));
+      if (earliestYm === null || r.year_month < earliestYm) {
+        earliestYm = r.year_month;
+      }
+    }
+
+    const spentByKey = this.getPoolSpentByMonth();
+    const pools: MonthlyBudgetStatusRow[] = [];
+
+    if (earliestYm === null || yearMonth < earliestYm) {
+      for (const p of allPools) {
+        const sp = spentByKey.get(`${yearMonth}|${p.id}`) ?? {
+          gross: '0.00',
+          discount: '0.00',
+          net: '0.00',
+        };
+        const remaining = formatCny(toDecimal(0).minus(toDecimal(sp.net)));
+        pools.push({
+          year_month: yearMonth,
+          pool_id: p.id,
+          pool_name: p.name,
+          pool_type: p.pool_type,
+          base_allocation: '0.00',
+          rollover_from_prev: '0.00',
+          total_available_budget: '0.00',
+          spent_gross: sp.gross,
+          total_saved_discount: sp.discount,
+          spent_net: sp.net,
+          remaining_budget: remaining,
+        });
+      }
+    } else {
+      const lastBase = new Map<string, string>();
+      const prevRemaining = new Map<string, string>();
+      let cur = earliestYm;
+      let steps = 0;
+      while (cur <= yearMonth && steps < 240) {
+        steps += 1;
+        const isFirst = cur === earliestYm;
+        for (const p of allPools) {
+          const explicitBase = baseByKey.get(`${cur}|${p.id}`);
+          const base = explicitBase ?? lastBase.get(p.id) ?? '0.00';
+          lastBase.set(p.id, base);
+
+          const rollover =
+            isFirst || p.rollover_strategy === 'RESET'
+              ? '0.00'
+              : (prevRemaining.get(p.id) ?? '0.00');
+          const totalAvail = formatCny(toDecimal(base).plus(toDecimal(rollover)));
+          const sp = spentByKey.get(`${cur}|${p.id}`) ?? {
+            gross: '0.00',
+            discount: '0.00',
+            net: '0.00',
+          };
+          const remaining = formatCny(toDecimal(totalAvail).minus(toDecimal(sp.net)));
+          prevRemaining.set(p.id, remaining);
+
+          if (cur === yearMonth) {
+            pools.push({
+              year_month: yearMonth,
+              pool_id: p.id,
+              pool_name: p.name,
+              pool_type: p.pool_type,
+              base_allocation: base,
+              rollover_from_prev: rollover,
+              total_available_budget: totalAvail,
+              spent_gross: sp.gross,
+              total_saved_discount: sp.discount,
+              spent_net: sp.net,
+              remaining_budget: remaining,
+            });
+          }
+        }
+        cur = nextYearMonth(cur);
+      }
+    }
+
     const [y, m] = yearMonth.split('-').map(Number);
     const daysInMonth = new Date(y, m, 0).getDate();
     let remainingDays = daysInMonth;
-
     if (currentDateStr && currentDateStr.startsWith(yearMonth)) {
-      const parts = currentDateStr.split('-');
-      const curDay = parseInt(parts[2], 10);
+      const curDay = parseInt(currentDateStr.split('-')[2], 10);
       if (!Number.isNaN(curDay)) {
         remainingDays = Math.max(1, daysInMonth - curDay + 1);
       }
@@ -724,274 +951,172 @@ export class LedgerRepository {
     const dailyPool = pools.find(
       (p) => p.pool_id === 'POOL_DAILY' || p.pool_type === 'DAILY'
     );
-    let dailyPoolRemainingPerDay = '0.00';
-    if (dailyPool) {
-      const remaining = toDecimal(dailyPool.remaining_budget);
-      dailyPoolRemainingPerDay = formatCny(remaining.dividedBy(remainingDays));
-    }
+    const dailyPoolRemainingPerDay = dailyPool
+      ? formatCny(toDecimal(dailyPool.remaining_budget).dividedBy(remainingDays))
+      : '0.00';
 
-    // 4 个常规月度预算池汇总
-    const monthlyPools = pools.filter((p) =>
-      ['POOL_FIXED', 'POOL_DAILY', 'POOL_FLEX', 'POOL_EMERGENCY'].includes(
-        p.pool_id
-      )
+    const monthlyPoolIds = new Set(
+      allPools.filter((p) => p.is_monthly_budget).map((p) => p.id)
     );
-    const totalMonthlyBudget = formatCny(
-      sumCny(monthlyPools.map((p) => p.total_available_budget))
-    );
-    const totalMonthlySpent = formatCny(
-      sumCny(monthlyPools.map((p) => p.spent_net))
-    );
-    const totalMonthlySaved = formatCny(
-      sumCny(monthlyPools.map((p) => p.total_saved_discount))
-    );
+    const monthlyPools = pools.filter((p) => monthlyPoolIds.has(p.pool_id));
 
     return {
       pools,
       dailyPoolRemainingPerDay,
-      totalMonthlyBudget,
-      totalMonthlySpent,
-      totalMonthlySaved,
+      totalMonthlyBudget: formatCny(sumCny(monthlyPools.map((p) => p.total_available_budget))),
+      totalMonthlySpent: formatCny(sumCny(monthlyPools.map((p) => p.spent_net))),
+      totalMonthlySaved: formatCny(sumCny(monthlyPools.map((p) => p.total_saved_discount))),
     };
   }
 
-  /**
-   * 录入结构化完整交易聚合实体
-   */
+  // ==========================================================================
+  // Transaction CRUD
+  // ==========================================================================
+
   public recordTransaction(
-    aggregate: Omit<TransactionAggregate, 'header' | 'items'> & {
+    input: Omit<TransactionAggregate, 'header' | 'items'> & {
       header: Omit<TransactionHeader, 'id' | 'tx_timestamp'> & {
         id?: string;
         tx_timestamp?: string;
       };
       items: Array<
-        Omit<TransactionItem, 'id' | 'header_id' | 'raw_formula_expr'> & {
+        Omit<TransactionItem, 'id' | 'header_id'> & {
           id?: number;
           header_id?: string;
-          raw_formula_expr?: string | null;
         }
       >;
     }
   ): TransactionAggregate {
-    const { header, items } = aggregate;
-
-    // 财务守恒定律校验：若为 EXPENSE 支出交易，items 之和必须严格等于 header 总额
-    if (header.tx_type === 'EXPENSE' && items.length > 0) {
-      const sumGross = sumCny(items.map((it) => it.item_gross));
-      const sumNet = sumCny(items.map((it) => it.item_net));
-
-      if (!equalsCny(sumGross, header.total_gross)) {
-        throw new Error(
-          `Conservation law violated: sum(items.item_gross) (${formatCny(
-            sumGross
-          )}) != header.total_gross (${formatCny(header.total_gross)})`
-        );
-      }
-      if (!equalsCny(sumNet, header.total_net)) {
-        throw new Error(
-          `Conservation law violated: sum(items.item_net) (${formatCny(
-            sumNet
-          )}) != header.total_net (${formatCny(header.total_net)})`
-        );
-      }
-    }
-
-    const txId =
-      header.id ??
-      `TX_${Date.now()}_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    const txTimestamp = header.tx_timestamp ?? new Date().toISOString();
-    const hlc = this.hlc.now();
-
     return this.runInTransaction(() => {
-      // 1. 写入主表 transaction_headers
-      this.db
-        .prepare(
-          `
-        INSERT INTO transaction_headers (
-          id, tx_date, tx_timestamp, tx_type,
-          total_gross, platform_discount, payment_discount, total_net,
-          allocation_mode, original_currency, original_amount, exchange_rate,
-          settlement_status, hold_amount_cny, fx_cashback_rate, settled_at, raw_input_text,
-          merchant_or_note, is_deleted, updated_hlc
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `
-        )
-        .run(
-          txId,
-          header.tx_date,
-          txTimestamp,
-          header.tx_type,
-          formatCny(header.total_gross),
-          formatCny(header.platform_discount ?? 0),
-          formatCny(header.payment_discount ?? 0),
-          formatCny(header.total_net),
-          header.allocation_mode ?? 'SINGLE',
-          header.original_currency ?? 'CNY',
-          header.original_amount != null
-            ? formatCny(header.original_amount)
-            : null,
-          header.exchange_rate ? formatRate(header.exchange_rate) : '1.000000',
-          header.settlement_status ?? 'SETTLED',
-          formatCny(header.hold_amount_cny ?? 0),
-          header.fx_cashback_rate != null && header.fx_cashback_rate !== ''
-            ? Number(header.fx_cashback_rate).toFixed(4)
-            : null,
-          header.settled_at ?? null,
-          header.raw_input_text ?? null,
-          header.merchant_or_note ?? null,
-          0,
-          hlc
-        );
+      const txId =
+        input.header.id ??
+        `tx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const txDate =
+        normalizeIsoDateStrict(input.header.tx_date, { throwOnInvalid: true }) ??
+        getLocalTodayDateStr();
+      const nowIso = new Date().toISOString();
+      const txTimestamp = input.header.tx_timestamp ?? nowIso;
+      const hlc = this.hlc.now();
 
-      // 2. 写入子表 transaction_items
-      const insertedItems: TransactionItem[] = [];
-      const insertItemStmt = this.db.prepare(`
-        INSERT INTO transaction_items (
-          header_id, item_index, item_name, category_id, budget_pool_id, project_tag_id,
-          item_gross, allocated_discount, item_net, is_primary_item, raw_formula_expr
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      items.forEach((item, idx) => {
-        const itemIndex =
-          typeof item.item_index === 'number' && Number.isFinite(item.item_index)
-            ? Math.trunc(item.item_index)
-            : idx;
-        const categoryId =
-          item.category_id != null && String(item.category_id).trim() !== ''
-            ? String(item.category_id)
-            : null;
-        const budgetPoolId =
-          item.budget_pool_id != null && String(item.budget_pool_id).trim() !== ''
-            ? String(item.budget_pool_id)
-            : null;
-        const res = insertItemStmt.run(
-          txId,
-          itemIndex,
-          item.item_name,
-          categoryId,
-          budgetPoolId,
-          item.project_tag_id ?? null,
-          formatCny(item.item_gross),
-          formatCny(item.allocated_discount ?? 0),
-          formatCny(item.item_net),
-          item.is_primary_item ? 1 : 0,
-          item.raw_formula_expr ?? null
-        );
-        insertedItems.push({
-          ...item,
-          id: Number(res.lastInsertRowid),
-          header_id: txId,
-          item_index: itemIndex,
-          category_id: categoryId,
-          budget_pool_id: budgetPoolId,
-          item_gross: formatCny(item.item_gross),
-          allocated_discount: formatCny(item.allocated_discount ?? 0),
-          item_net: formatCny(item.item_net),
-          raw_formula_expr: item.raw_formula_expr ?? null,
-        });
-      });
-
-      const finalAggregate: TransactionAggregate = {
-        header: {
-          ...header,
-          id: txId,
-          tx_timestamp: txTimestamp,
-          total_gross: formatCny(header.total_gross),
-          platform_discount: formatCny(header.platform_discount ?? 0),
-          payment_discount: formatCny(header.payment_discount ?? 0),
-          total_net: formatCny(header.total_net),
-          hold_amount_cny: formatCny(header.hold_amount_cny ?? 0),
-          fx_cashback_rate:
-            header.fx_cashback_rate != null && header.fx_cashback_rate !== ''
-              ? Number(header.fx_cashback_rate).toFixed(4)
-              : null,
-          exchange_rate: header.exchange_rate
-            ? formatRate(header.exchange_rate)
-            : '1.000000',
-          is_deleted: false,
-          updated_hlc: hlc,
-        },
-        items: insertedItems,
+      const header: TransactionHeader = {
+        id: txId,
+        tx_date: txDate,
+        tx_timestamp: txTimestamp,
+        tx_type: input.header.tx_type,
+        total_gross: formatCny(input.header.total_gross),
+        discount: formatCny(input.header.discount ?? 0),
+        total_net: formatCny(input.header.total_net),
+        allocation_mode: input.header.allocation_mode ?? 'SINGLE',
+        raw_input_text: input.header.raw_input_text ?? null,
+        merchant_or_note: input.header.merchant_or_note ?? null,
+        recurring_rule_id: input.header.recurring_rule_id ?? null,
+        is_deleted: Boolean(input.header.is_deleted),
+        updated_hlc: hlc,
+        created_at: nowIso,
       };
 
-      // 3. 写入同步变更日志
+      const items: TransactionItem[] = input.items.map((it, idx) => ({
+        id: it.id ?? 0,
+        header_id: txId,
+        item_index: it.item_index ?? idx,
+        item_name: it.item_name,
+        budget_pool_id: sanitizePoolId(it.budget_pool_id),
+        project_tag_id: it.project_tag_id ?? null,
+        item_gross: formatCny(it.item_gross),
+        allocated_discount: formatCny(it.allocated_discount ?? 0),
+        item_net: formatCny(it.item_net),
+        is_primary_item: Boolean(it.is_primary_item),
+        raw_formula_expr: it.raw_formula_expr ?? null,
+      }));
+
+      this.assertConservationLaw({ header, items });
+
+      this.db
+        .prepare(`
+          INSERT INTO transaction_headers (
+            id, tx_date, tx_timestamp, tx_type, total_gross, discount, total_net,
+            allocation_mode, raw_input_text, merchant_or_note, recurring_rule_id,
+            is_deleted, updated_hlc, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          header.id,
+          header.tx_date,
+          header.tx_timestamp,
+          header.tx_type,
+          header.total_gross,
+          header.discount,
+          header.total_net,
+          header.allocation_mode,
+          header.raw_input_text,
+          header.merchant_or_note,
+          header.recurring_rule_id ?? null,
+          header.is_deleted ? 1 : 0,
+          hlc,
+          nowIso
+        );
+
+      const insItem = this.db.prepare(`
+        INSERT INTO transaction_items (
+          header_id, item_index, item_name, budget_pool_id, project_tag_id,
+          item_gross, allocated_discount, item_net, is_primary_item, raw_formula_expr
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const hydratedItems: TransactionItem[] = [];
+      for (const it of items) {
+        const res = insItem.run(
+          txId,
+          it.item_index ?? 0,
+          it.item_name,
+          it.budget_pool_id,
+          it.project_tag_id,
+          it.item_gross,
+          it.allocated_discount,
+          it.item_net,
+          it.is_primary_item ? 1 : 0,
+          it.raw_formula_expr
+        );
+        hydratedItems.push({ ...it, id: Number(res.lastInsertRowid) });
+      }
+
+      const agg: TransactionAggregate = { header, items: hydratedItems };
       this.recordOpLog({
         hlc,
         node_id: this.nodeId,
         entity_type: 'TRANSACTION',
         entity_id: txId,
         op_type: 'UPSERT',
-        payload_json: JSON.stringify(finalAggregate),
-        created_at: new Date().toISOString(),
+        payload_json: JSON.stringify(agg),
+        created_at: nowIso,
       });
-
-      return finalAggregate;
+      return agg;
     });
   }
 
-  /**
-   * 从极速记账算式 DSL 录入交易（支持跨品类凑单与外币预授权）
-   */
-  public recordFromDsl(
-    rawText: string,
-    txDate?: string
-  ): TransactionAggregate {
-    const categories = this.db
-      .prepare('SELECT * FROM categories')
-      .all() as unknown as Category[];
-    const budgetPools = (
-      this.db
-        .prepare('SELECT * FROM budget_pools ORDER BY sort_order ASC')
-        .all() as any[]
-    ).map((p) => ({
-      ...p,
-      is_monthly_budget: Boolean(p.is_monthly_budget),
-    })) as BudgetPool[];
-    const projectTags = (
-      this.db
-        .prepare('SELECT * FROM projects_and_tags')
-        .all() as any[]
-    ).map((t) => ({
-      ...t,
-      target_budget: t.target_budget != null ? formatCny(t.target_budget) : null,
-      is_active: Boolean(t.is_active),
-    })) as ProjectTag[];
-
+  public recordFromDsl(rawText: string, txDate?: string): TransactionAggregate {
+    const budgetPools = this.getBudgetPools();
+    const { projectTags } = this.getMetadata();
     const parsed = parseQuickInputDsl(rawText, {
-      categories,
-      projectTags,
       budgetPools,
+      projectTags,
       txDate,
     });
+    const effectiveDate = txDate ?? getLocalTodayDateStr();
 
     return this.recordTransaction({
       header: {
-        tx_date: txDate ?? getLocalTodayDateStr(),
+        tx_date: effectiveDate,
         tx_type: parsed.tx_type,
         total_gross: parsed.total_gross,
-        platform_discount: parsed.platform_discount,
-        payment_discount: parsed.payment_discount,
+        discount: parsed.discount,
         total_net: parsed.total_net,
         allocation_mode: parsed.allocation_mode,
-        original_currency: parsed.original_currency,
-        original_amount: parsed.original_amount,
-        exchange_rate: parsed.exchange_rate,
-        settlement_status: parsed.settlement_status,
-        hold_amount_cny: parsed.hold_amount_cny,
-        fx_cashback_rate: parsed.fx_cashback_rate ?? null,
-        settled_at:
-          parsed.settlement_status === 'SETTLED'
-            ? new Date().toISOString()
-            : null,
         raw_input_text: parsed.raw_input_text,
         merchant_or_note: parsed.merchant_or_note,
       },
-      items: parsed.items.map((it) => ({
-        id: 0,
-        header_id: '',
+      items: parsed.items.map((it, idx) => ({
+        item_index: idx,
         item_name: it.item_name,
-        category_id: it.category_id,
         budget_pool_id: it.budget_pool_id,
         project_tag_id: it.project_tag_id,
         item_gross: it.item_gross,
@@ -1003,9 +1128,63 @@ export class LedgerRepository {
     });
   }
 
-  /**
-   * 原子批量记账（单个 SQLite 事务内全成功或全回滚，逐笔生成 HLC sync_oplog）
-   */
+  public recordManualTransaction(params: {
+    tx_type: 'EXPENSE' | 'INCOME';
+    tx_date?: string;
+    amount: string;
+    discount?: string;
+    budget_pool_id?: string | null;
+    project_tag_id?: string | null;
+    merchant_or_note: string;
+    recurring_rule_id?: number | null;
+  }): TransactionAggregate {
+    const txDate = params.tx_date
+      ? (normalizeIsoDateStrict(params.tx_date, { throwOnInvalid: true }) as string)
+      : getLocalTodayDateStr();
+    const gross = formatCny(params.amount);
+    const discount = params.tx_type === 'INCOME' ? '0.00' : formatCny(params.discount ?? 0);
+    const net =
+      params.tx_type === 'INCOME'
+        ? gross
+        : formatCny(toDecimal(gross).minus(toDecimal(discount)));
+
+    let poolId = sanitizePoolId(params.budget_pool_id);
+    if (params.tx_type === 'EXPENSE' && !poolId && !params.project_tag_id) {
+      const pools = this.getBudgetPools();
+      poolId = pools.find((p) => p.id === 'POOL_DAILY')?.id ?? pools[0]?.id ?? null;
+    }
+
+    return this.recordTransaction({
+      header: {
+        tx_date: txDate,
+        tx_type: params.tx_type,
+        total_gross: gross,
+        discount,
+        total_net: net,
+        allocation_mode: 'SINGLE',
+        raw_input_text: `手动录入：${params.merchant_or_note} ${gross}`,
+        merchant_or_note: params.merchant_or_note,
+        recurring_rule_id: params.recurring_rule_id ?? null,
+      },
+      items:
+        params.tx_type === 'EXPENSE'
+          ? [
+              {
+                item_index: 0,
+                item_name: params.merchant_or_note,
+                budget_pool_id: poolId,
+                project_tag_id: params.project_tag_id ?? null,
+                item_gross: gross,
+                allocated_discount: discount,
+                item_net: net,
+                is_primary_item: true,
+                raw_formula_expr: null,
+              },
+            ]
+          : [],
+    });
+  }
+
   public recordBatchTransactions(
     entries: BatchTransactionEntry[],
     maxBatchSize = 100
@@ -1015,148 +1194,174 @@ export class LedgerRepository {
     }
     if (entries.length > maxBatchSize) {
       throw new Error(
-        `Batch size ${entries.length} exceeds maximum limit of ${maxBatchSize}`
+        `Batch exceeds maximum size of ${maxBatchSize} entries (got ${entries.length})`
       );
     }
-
-    return this.runInTransaction(() => {
-      const results: TransactionAggregate[] = [];
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
+    return this.runInTransaction(() =>
+      entries.map((entry, idx) => {
         try {
-          if (!entry || typeof entry !== 'object') {
-            throw new Error('entry must be an object');
-          }
           if (entry.mode === 'dsl') {
-            if (!entry.rawText || typeof entry.rawText !== 'string' || !entry.rawText.trim()) {
-              throw new Error('rawText must be a non-empty string');
-            }
-            results.push(this.recordFromDsl(entry.rawText, entry.txDate));
-          } else if (entry.mode === 'manual') {
-            results.push(this.recordManualTransaction(entry));
-          } else {
-            throw new Error(`unsupported mode "${String((entry as any).mode)}"`);
+            return this.recordFromDsl(entry.rawText, entry.txDate);
           }
+          if (entry.mode === 'manual') {
+            return this.recordManualTransaction(entry);
+          }
+          throw new Error(`Unsupported batch entry mode at index ${idx}`);
         } catch (err) {
-          throw new Error(
-            `Batch item #${i}: ${err instanceof Error ? err.message : String(err)}`
-          );
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new Error(`Batch item #${idx + 1} failed: ${msg}`);
         }
-      }
-      return results;
-    });
+      })
+    );
   }
 
-  /**
-   * 万事达外币预授权清算确认 (PENDING_HOLD -> SETTLED)
-   */
-  public settleMastercardTransaction(
+  public updateTransaction(
     txId: string,
-    settledAmountCny: string,
-    settledAt?: string,
-    cashbackRate?: string
+    patch: {
+      tx_date?: string;
+      total_gross?: string;
+      discount?: string;
+      total_net?: string;
+      merchant_or_note?: string;
+      budget_pool_id?: string | null;
+      project_tag_id?: string | null;
+      recurring_rule_id?: number | null;
+      item_updates?: Array<{
+        index?: number;
+        id?: number;
+        item_name?: string;
+        budget_pool_id?: string | null;
+        project_tag_id?: string | null;
+      }>;
+    }
   ): TransactionAggregate {
-    const header = this.db
-      .prepare('SELECT * FROM transaction_headers WHERE id = ?')
-      .get(txId) as any;
-
-    if (!header) {
-      throw new Error(`Transaction with ID "${txId}" not found`);
-    }
-    if (header.settlement_status !== 'PENDING_HOLD') {
-      throw new Error(
-        `Transaction "${txId}" is in status "${header.settlement_status}", not "PENDING_HOLD"`
-      );
+    const existing = this.getAllTransactions(true).find((t) => t.header.id === txId);
+    if (!existing) {
+      throw new Error(`Transaction "${txId}" not found`);
     }
 
-    const resolvedCashbackRate =
-      cashbackRate !== undefined && cashbackRate !== null && cashbackRate !== ''
-        ? Number(cashbackRate).toFixed(4)
-        : header.fx_cashback_rate != null && header.fx_cashback_rate !== ''
-          ? Number(header.fx_cashback_rate).toFixed(4)
-          : '0.0100';
+    const h = existing.header;
+    const prevGross = h.total_gross;
+    const prevNet = h.total_net;
 
-    const fxResult = processMastercardFxLifecycle({
-      foreignAmount: header.original_amount!,
-      holdAmountCny: header.hold_amount_cny,
-      settledAmountCny,
-      cashbackRate: resolvedCashbackRate,
-    });
-
-    const items = this.db
-      .prepare('SELECT * FROM transaction_items WHERE header_id = ?')
-      .all(txId) as any[];
-
-    let updatedItems: any[] = [];
-    if (items.length <= 1) {
-      updatedItems = items.map((it) => ({
-        ...it,
-        item_gross: fxResult.total_gross,
-        allocated_discount: fxResult.payment_discount,
-        item_net: fxResult.total_net,
-      }));
-    } else {
-      const splitInputs: SplitItemInput[] = items.map((it) => ({
-        name: it.item_name,
-        gross: it.item_gross,
-        category_id: it.category_id ?? '',
-        budget_pool_id: it.budget_pool_id ?? undefined,
-        project_tag_id: it.project_tag_id,
-        is_primary: Boolean(it.is_primary_item),
-      }));
-      const allocs = allocateSplitDiscounts(
-        splitInputs,
-        fxResult.total_net,
-        header.allocation_mode as AllocationMode
-      );
-      updatedItems = items.map((it, idx) => ({
-        ...it,
-        item_gross: allocs[idx].gross,
-        allocated_discount: allocs[idx].allocated_discount,
-        item_net: allocs[idx].net,
-      }));
+    if (patch.tx_date !== undefined) {
+      h.tx_date = normalizeIsoDateStrict(patch.tx_date, { throwOnInvalid: true }) ?? h.tx_date;
     }
+    if (patch.merchant_or_note !== undefined) h.merchant_or_note = patch.merchant_or_note;
+    if (patch.recurring_rule_id !== undefined) h.recurring_rule_id = patch.recurring_rule_id;
+    if (patch.total_gross !== undefined) h.total_gross = formatCny(patch.total_gross);
+    if (patch.discount !== undefined) h.discount = formatCny(patch.discount);
+
+    if (patch.total_net !== undefined) {
+      h.total_net = formatCny(patch.total_net);
+      if (patch.discount === undefined) {
+        h.discount = formatCny(toDecimal(h.total_gross).minus(toDecimal(h.total_net)));
+      }
+    } else if (patch.total_gross !== undefined || patch.discount !== undefined) {
+      h.total_net = formatCny(toDecimal(h.total_gross).minus(toDecimal(h.discount)));
+    }
+
+    const amountsChanged =
+      !equalsCny(prevGross, h.total_gross) || !equalsCny(prevNet, h.total_net);
 
     const hlc = this.hlc.now();
-    const finalSettledAt = settledAt ?? new Date().toISOString();
+    h.updated_hlc = hlc;
 
     return this.runInTransaction(() => {
-      // 更新主表
+      if (existing.items.length === 1) {
+        const primary = existing.items[0];
+        const ip = patch.item_updates?.find(
+          (u) => u.index === 0 || (u.id != null && u.id === primary.id)
+        );
+        if (ip?.item_name !== undefined) primary.item_name = ip.item_name;
+        else if (patch.merchant_or_note !== undefined) primary.item_name = patch.merchant_or_note;
+        primary.item_gross = h.total_gross;
+        primary.allocated_discount = h.discount;
+        primary.item_net = h.total_net;
+        if (ip && 'budget_pool_id' in ip) primary.budget_pool_id = sanitizePoolId(ip.budget_pool_id);
+        else if ('budget_pool_id' in patch) primary.budget_pool_id = sanitizePoolId(patch.budget_pool_id);
+        if (ip && 'project_tag_id' in ip) primary.project_tag_id = ip.project_tag_id ?? null;
+        else if ('project_tag_id' in patch) primary.project_tag_id = patch.project_tag_id ?? null;
+      } else if (existing.items.length > 1) {
+        for (let i = 0; i < existing.items.length; i++) {
+          const item = existing.items[i];
+          const ip = patch.item_updates?.find(
+            (u) => u.index === i || (u.id != null && u.id !== 0 && u.id === item.id)
+          );
+          if (ip) {
+            if (ip.item_name !== undefined) item.item_name = ip.item_name;
+            if ('budget_pool_id' in ip) item.budget_pool_id = sanitizePoolId(ip.budget_pool_id);
+            if ('project_tag_id' in ip) item.project_tag_id = ip.project_tag_id ?? null;
+          } else if (item.is_primary_item) {
+            if ('budget_pool_id' in patch) item.budget_pool_id = sanitizePoolId(patch.budget_pool_id);
+            if ('project_tag_id' in patch) item.project_tag_id = patch.project_tag_id ?? null;
+          }
+        }
+        if (amountsChanged) {
+          const oldGrossDec = toDecimal(prevGross);
+          const newGrossDec = toDecimal(h.total_gross);
+          let scaledGrosses: string[];
+          if (!equalsCny(prevGross, h.total_gross) && oldGrossDec.greaterThan(0)) {
+            scaledGrosses = existing.items.map((it) =>
+              formatCny(toDecimal(it.item_gross).times(newGrossDec).dividedBy(oldGrossDec))
+            );
+            const diff = toDecimal(h.total_gross).minus(sumCny(scaledGrosses));
+            if (!diff.isZero()) {
+              scaledGrosses[0] = formatCny(toDecimal(scaledGrosses[0]).plus(diff));
+            }
+          } else {
+            scaledGrosses = existing.items.map((it) => it.item_gross);
+          }
+
+          const splitInputs: SplitItemInput[] = existing.items.map((it, i) => ({
+            name: it.item_name,
+            gross: scaledGrosses[i],
+            budget_pool_id: it.budget_pool_id,
+            project_tag_id: it.project_tag_id,
+            is_primary: it.is_primary_item,
+          }));
+          const mode: AllocationMode =
+            h.allocation_mode === 'MANUAL' ? 'PROPORTIONAL' : h.allocation_mode;
+          const allocated = allocateSplitDiscounts(splitInputs, h.total_net, mode);
+          for (let i = 0; i < existing.items.length; i++) {
+            existing.items[i].item_gross = allocated[i].gross;
+            existing.items[i].allocated_discount = allocated[i].allocated_discount;
+            existing.items[i].item_net = allocated[i].net;
+          }
+        }
+      }
+
+      this.assertConservationLaw(existing);
+
       this.db
-        .prepare(
-          `
-        UPDATE transaction_headers
-        SET settlement_status = 'SETTLED',
-            hold_amount_cny = '0.00',
-            fx_cashback_rate = ?,
-            total_gross = ?,
-            payment_discount = ?,
-            total_net = ?,
-            exchange_rate = ?,
-            settled_at = ?,
-            updated_hlc = ?
-        WHERE id = ?
-      `
-        )
+        .prepare(`
+          UPDATE transaction_headers SET
+            tx_date = ?, total_gross = ?, discount = ?, total_net = ?,
+            merchant_or_note = ?, recurring_rule_id = ?, updated_hlc = ?
+          WHERE id = ?
+        `)
         .run(
-          resolvedCashbackRate,
-          fxResult.total_gross,
-          fxResult.payment_discount,
-          fxResult.total_net,
-          fxResult.exchange_rate,
-          finalSettledAt,
+          h.tx_date,
+          h.total_gross,
+          h.discount,
+          h.total_net,
+          h.merchant_or_note,
+          h.recurring_rule_id ?? null,
           hlc,
           txId
         );
 
-      // 更新子明细
-      const updateItemStmt = this.db.prepare(`
-        UPDATE transaction_items
-        SET item_gross = ?, allocated_discount = ?, item_net = ?
+      const updItem = this.db.prepare(`
+        UPDATE transaction_items SET
+          item_name = ?, budget_pool_id = ?, project_tag_id = ?,
+          item_gross = ?, allocated_discount = ?, item_net = ?
         WHERE id = ?
       `);
-      for (const it of updatedItems) {
-        updateItemStmt.run(
+      for (const it of existing.items) {
+        updItem.run(
+          it.item_name,
+          it.budget_pool_id,
+          it.project_tag_id,
           it.item_gross,
           it.allocated_discount,
           it.item_net,
@@ -1164,261 +1369,554 @@ export class LedgerRepository {
         );
       }
 
-      const finalAggregate: TransactionAggregate = {
-        header: {
-          ...header,
-          platform_discount: formatCny(header.platform_discount ?? 0),
-          original_amount:
-            header.original_amount != null ? formatCny(header.original_amount) : null,
-          is_deleted: Boolean(header.is_deleted),
-          settlement_status: 'SETTLED',
-          hold_amount_cny: '0.00',
-          fx_cashback_rate: resolvedCashbackRate,
-          total_gross: fxResult.total_gross,
-          payment_discount: fxResult.payment_discount,
-          total_net: fxResult.total_net,
-          exchange_rate: fxResult.exchange_rate,
-          settled_at: finalSettledAt,
-          updated_hlc: hlc,
-        },
-        items: updatedItems.map((it) => ({
-          ...it,
-          is_primary_item: Boolean(it.is_primary_item),
-          item_gross: formatCny(it.item_gross),
-          allocated_discount: formatCny(it.allocated_discount),
-          item_net: formatCny(it.item_net),
-        })),
-      };
-
       this.recordOpLog({
         hlc,
         node_id: this.nodeId,
         entity_type: 'TRANSACTION',
         entity_id: txId,
         op_type: 'UPSERT',
-        payload_json: JSON.stringify(finalAggregate),
+        payload_json: JSON.stringify(existing),
         created_at: new Date().toISOString(),
       });
-
-      return finalAggregate;
+      return existing;
     });
   }
 
-  /**
-   * 月末结余滚存执行引擎
-   */
-  public executeMonthRollover(
-    fromYearMonth: string,
-    toYearMonth: string
-  ): MonthlyBudgetStatusRow[] {
+  public deleteTransaction(txId: string): TransactionAggregate {
+    const existing = this.getAllTransactions(true).find((t) => t.header.id === txId);
+    if (!existing) throw new Error(`Transaction "${txId}" not found`);
+    const hlc = this.hlc.now();
+    existing.header.is_deleted = true;
+    existing.header.updated_hlc = hlc;
+
     return this.runInTransaction(() => {
-      const fromStatus = this.getMonthlyBudgetStatus(fromYearMonth);
-      const pools = this.db
-        .prepare('SELECT * FROM budget_pools ORDER BY sort_order ASC')
-        .all() as unknown as BudgetPool[];
-
-      for (const pool of pools) {
-        let rollover = '0.00';
-        const fromRow = fromStatus.pools.find((p) => p.pool_id === pool.id);
-
-        if (pool.rollover_strategy === 'RESET') {
-          rollover = '0.00';
-        } else if (pool.rollover_strategy === 'ACCUMULATE') {
-          rollover = formatCny(toDecimal(fromRow?.remaining_budget ?? 0));
-        }
-
-        const existingTo = this.db
-          .prepare(
-            'SELECT * FROM monthly_budgets WHERE year_month = ? AND pool_id = ?'
-          )
-          .get(toYearMonth, pool.id) as any;
-
-        if (existingTo) {
-          this.db
-            .prepare(
-              'UPDATE monthly_budgets SET rollover_from_prev = ? WHERE year_month = ? AND pool_id = ?'
-            )
-            .run(rollover, toYearMonth, pool.id);
-        } else {
-          const baseAlloc = fromRow?.base_allocation ?? '0.00';
-          this.db
-            .prepare(
-              'INSERT INTO monthly_budgets (year_month, pool_id, base_allocation, rollover_from_prev) VALUES (?, ?, ?, ?)'
-            )
-            .run(toYearMonth, pool.id, baseAlloc, rollover);
-        }
-
-        const updatedBudget = this.db
-          .prepare(
-            'SELECT * FROM monthly_budgets WHERE year_month = ? AND pool_id = ?'
-          )
-          .get(toYearMonth, pool.id) as any;
-        if (updatedBudget) {
-          this.recordOpLog({
-            hlc: this.hlc.now(),
-            node_id: this.nodeId,
-            entity_type: 'MONTHLY_BUDGET',
-            entity_id: `${toYearMonth}:${pool.id}`,
-            op_type: 'UPSERT',
-            payload_json: JSON.stringify(updatedBudget),
-            created_at: new Date().toISOString(),
-          });
-        }
-      }
-
-      return this.getMonthlyBudgetStatus(toYearMonth).pools;
+      this.db
+        .prepare('UPDATE transaction_headers SET is_deleted = 1, updated_hlc = ? WHERE id = ?')
+        .run(hlc, txId);
+      this.recordOpLog({
+        hlc,
+        node_id: this.nodeId,
+        entity_type: 'TRANSACTION',
+        entity_id: txId,
+        op_type: 'UPSERT',
+        payload_json: JSON.stringify(existing),
+        created_at: new Date().toISOString(),
+      });
+      return existing;
     });
   }
 
-  /**
-   * 应用远端同步变更日志并进行因果合并与冲突解决
-   */
+  // ==========================================================================
+  // Budget Pools, Monthly Budgets, Project Tags & Recurring Rules
+  // ==========================================================================
+
+  public getBudgetPools(): BudgetPool[] {
+    return (
+      this.db.prepare('SELECT * FROM budget_pools ORDER BY sort_order ASC').all() as any[]
+    ).map((p) => ({
+      ...p,
+      is_monthly_budget: Boolean(p.is_monthly_budget),
+      pool_type: sanitizePoolType(p.pool_type),
+      rollover_strategy: sanitizeRolloverStrategy(p.rollover_strategy),
+      keywords: p.keywords ?? null,
+    }));
+  }
+
+  public upsertBudgetPool(
+    pool: Partial<BudgetPool> & { name: string; base_allocation?: string },
+    baseAllocation?: string
+  ): BudgetPool {
+    const id = pool.id ?? `POOL_${Date.now()}`;
+    const existing = this.db
+      .prepare('SELECT * FROM budget_pools WHERE id = ?')
+      .get(id) as any;
+
+    const record: BudgetPool = {
+      id,
+      name: pool.name.trim(),
+      pool_type: sanitizePoolType(pool.pool_type ?? existing?.pool_type ?? 'FLEX'),
+      is_monthly_budget:
+        pool.is_monthly_budget !== undefined
+          ? Boolean(pool.is_monthly_budget)
+          : existing
+            ? Boolean(existing.is_monthly_budget)
+            : true,
+      rollover_strategy: sanitizeRolloverStrategy(
+        pool.rollover_strategy ?? existing?.rollover_strategy ?? 'ACCUMULATE'
+      ),
+      description:
+        pool.description !== undefined ? pool.description : (existing?.description ?? null),
+      keywords:
+        pool.keywords !== undefined ? pool.keywords : (existing?.keywords ?? null),
+      sort_order: pool.sort_order ?? existing?.sort_order ?? 50,
+    };
+
+    const hlc = this.hlc.now();
+    this.runInTransaction(() => {
+      this.db
+        .prepare(`
+          INSERT OR REPLACE INTO budget_pools (
+            id, name, pool_type, is_monthly_budget, rollover_strategy, description, keywords, sort_order
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          record.id,
+          record.name,
+          record.pool_type,
+          record.is_monthly_budget ? 1 : 0,
+          record.rollover_strategy,
+          record.description,
+          record.keywords ?? null,
+          record.sort_order
+        );
+      this.recordOpLog({
+        hlc,
+        node_id: this.nodeId,
+        entity_type: 'BUDGET_POOL',
+        entity_id: id,
+        op_type: 'UPSERT',
+        payload_json: JSON.stringify(record),
+        created_at: new Date().toISOString(),
+      });
+      const effectiveBase = baseAllocation ?? pool.base_allocation;
+      if (effectiveBase !== undefined && !existing) {
+        const currentYm = getLocalTodayDateStr().slice(0, 7);
+        this.upsertMonthlyBudget({
+          year_month: currentYm,
+          pool_id: id,
+          base_allocation: effectiveBase,
+        });
+      }
+    });
+    return record;
+  }
+
+  public deleteBudgetPool(poolId: string): void {
+    const inItems = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM transaction_items ti
+         JOIN transaction_headers th ON th.id = ti.header_id
+         WHERE ti.budget_pool_id = ? AND th.is_deleted = 0`
+      )
+      .get(poolId) as { cnt: number };
+    if (inItems.cnt > 0) {
+      throw new Error('预算池正在被交易使用，无法直接删除！请先重新分配相关交易。');
+    }
+    const hlc = this.hlc.now();
+    this.runInTransaction(() => {
+      this.db.prepare('DELETE FROM monthly_budgets WHERE pool_id = ?').run(poolId);
+      this.db.prepare('DELETE FROM budget_pools WHERE id = ?').run(poolId);
+      this.recordOpLog({
+        hlc,
+        node_id: this.nodeId,
+        entity_type: 'BUDGET_POOL',
+        entity_id: poolId,
+        op_type: 'DELETE',
+        payload_json: JSON.stringify({ id: poolId }),
+        created_at: new Date().toISOString(),
+      });
+    });
+  }
+
+  public upsertMonthlyBudget(params: {
+    year_month: string;
+    pool_id: string;
+    base_allocation: string;
+    note?: string | null;
+  }): MonthlyBudget {
+    const base = formatCny(params.base_allocation);
+    const note = params.note ?? null;
+    const hlc = this.hlc.now();
+    return this.runInTransaction(() => {
+      this.db
+        .prepare(`
+          INSERT INTO monthly_budgets (year_month, pool_id, base_allocation, note)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(year_month, pool_id) DO UPDATE SET
+            base_allocation=excluded.base_allocation,
+            note=excluded.note
+        `)
+        .run(params.year_month, params.pool_id, base, note);
+      const row = this.db
+        .prepare('SELECT * FROM monthly_budgets WHERE year_month = ? AND pool_id = ?')
+        .get(params.year_month, params.pool_id) as any;
+      const result: MonthlyBudget = {
+        id: row.id,
+        year_month: row.year_month,
+        pool_id: row.pool_id,
+        base_allocation: formatCny(row.base_allocation),
+        note: row.note ?? null,
+      };
+      this.recordOpLog({
+        hlc,
+        node_id: this.nodeId,
+        entity_type: 'MONTHLY_BUDGET',
+        entity_id: `${params.year_month}:${params.pool_id}`,
+        op_type: 'UPSERT',
+        payload_json: JSON.stringify(result),
+        created_at: new Date().toISOString(),
+      });
+      return result;
+    });
+  }
+
+  public upsertProjectTag(tag: Partial<ProjectTag> & { name: string }): ProjectTag {
+    const cleanName = tag.name.trim();
+    if (!cleanName) throw new Error('专项名称不能为空');
+    const existing = tag.id
+      ? (this.db.prepare('SELECT * FROM projects_and_tags WHERE id = ?').get(tag.id) as any)
+      : (this.db.prepare('SELECT * FROM projects_and_tags WHERE name = ?').get(cleanName) as any);
+    const id = tag.id ?? existing?.id ?? `TAG_${Date.now()}`;
+    const startDate =
+      tag.start_date !== undefined
+        ? normalizeIsoDateStrict(tag.start_date, { throwOnInvalid: true })
+        : (existing?.start_date ?? null);
+    const endDate =
+      tag.end_date !== undefined
+        ? normalizeIsoDateStrict(tag.end_date, { throwOnInvalid: true })
+        : (existing?.end_date ?? null);
+    const targetBudget =
+      tag.target_budget !== undefined
+        ? tag.target_budget != null && String(tag.target_budget).trim() !== ''
+          ? formatCny(tag.target_budget)
+          : null
+        : existing?.target_budget != null
+          ? formatCny(existing.target_budget)
+          : null;
+
+    const record: ProjectTag = {
+      id,
+      name: cleanName,
+      tag_type: tag.tag_type ?? existing?.tag_type ?? 'PROJECT',
+      target_budget: targetBudget,
+      start_date: startDate,
+      end_date: endDate,
+      is_active:
+        tag.is_active !== undefined
+          ? Boolean(tag.is_active)
+          : existing
+            ? Boolean(existing.is_active)
+            : true,
+    };
+
+    const hlc = this.hlc.now();
+    this.runInTransaction(() => {
+      this.db
+        .prepare(`
+          INSERT OR REPLACE INTO projects_and_tags (
+            id, name, tag_type, target_budget, start_date, end_date, is_active
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          record.id,
+          record.name,
+          record.tag_type,
+          record.target_budget,
+          record.start_date ?? null,
+          record.end_date ?? null,
+          record.is_active ? 1 : 0
+        );
+      this.recordOpLog({
+        hlc,
+        node_id: this.nodeId,
+        entity_type: 'PROJECT_TAG',
+        entity_id: id,
+        op_type: 'UPSERT',
+        payload_json: JSON.stringify(record),
+        created_at: new Date().toISOString(),
+      });
+    });
+    return record;
+  }
+
+  public deleteProjectTag(tagId: string): void {
+    const inUse = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM transaction_items ti
+         JOIN transaction_headers th ON th.id = ti.header_id
+         WHERE ti.project_tag_id = ? AND th.is_deleted = 0`
+      )
+      .get(tagId) as { cnt: number };
+    if (inUse.cnt > 0) {
+      throw new Error('专项预算已被交易流水引用，无法直接删除！');
+    }
+    const hlc = this.hlc.now();
+    this.runInTransaction(() => {
+      this.db.prepare('DELETE FROM projects_and_tags WHERE id = ?').run(tagId);
+      this.recordOpLog({
+        hlc,
+        node_id: this.nodeId,
+        entity_type: 'PROJECT_TAG',
+        entity_id: tagId,
+        op_type: 'DELETE',
+        payload_json: JSON.stringify({ id: tagId }),
+        created_at: new Date().toISOString(),
+      });
+    });
+  }
+
+  public upsertRecurringRule(
+    rule: Partial<RecurringRule> & { title: string; amount: string }
+  ): RecurringRule {
+    const title = rule.title.trim();
+    if (!title) throw new Error('规则名称不能为空');
+    const cronCycle: CronCycle = rule.cron_cycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY';
+    const triggerDay = Math.min(31, Math.max(1, Number(rule.trigger_day ?? 1)));
+    const amount = formatCny(rule.amount);
+    const poolId = sanitizePoolId(rule.budget_pool_id);
+    const isActive = rule.is_active !== undefined ? Boolean(rule.is_active) : true;
+    const hlc = this.hlc.now();
+
+    return this.runInTransaction(() => {
+      let id = rule.id;
+      if (id != null) {
+        this.db
+          .prepare(`
+            INSERT OR REPLACE INTO recurring_rules (
+              id, title, cron_cycle, trigger_day, amount, budget_pool_id, is_active
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(id, title, cronCycle, triggerDay, amount, poolId, isActive ? 1 : 0);
+      } else {
+        const res = this.db
+          .prepare(`
+            INSERT INTO recurring_rules (
+              title, cron_cycle, trigger_day, amount, budget_pool_id, is_active
+            ) VALUES (?, ?, ?, ?, ?, ?)
+          `)
+          .run(title, cronCycle, triggerDay, amount, poolId, isActive ? 1 : 0);
+        id = Number(res.lastInsertRowid);
+      }
+      const record: RecurringRule = {
+        id,
+        title,
+        cron_cycle: cronCycle,
+        trigger_day: triggerDay,
+        amount,
+        budget_pool_id: poolId,
+        is_active: isActive,
+      };
+      this.recordOpLog({
+        hlc,
+        node_id: this.nodeId,
+        entity_type: 'RECURRING_RULE',
+        entity_id: String(id),
+        op_type: 'UPSERT',
+        payload_json: JSON.stringify(record),
+        created_at: new Date().toISOString(),
+      });
+      return record;
+    });
+  }
+
+  public deleteRecurringRule(id: number): void {
+    const hlc = this.hlc.now();
+    this.runInTransaction(() => {
+      this.db.prepare('DELETE FROM recurring_rules WHERE id = ?').run(id);
+      this.recordOpLog({
+        hlc,
+        node_id: this.nodeId,
+        entity_type: 'RECURRING_RULE',
+        entity_id: String(id),
+        op_type: 'DELETE',
+        payload_json: JSON.stringify({ id }),
+        created_at: new Date().toISOString(),
+      });
+    });
+  }
+
+  public executeRecurringRule(id: number, txDate?: string): TransactionAggregate {
+    const rule = this.db
+      .prepare('SELECT * FROM recurring_rules WHERE id = ?')
+      .get(id) as any;
+    if (!rule) throw new Error(`Recurring rule "${id}" not found`);
+    return this.recordManualTransaction({
+      tx_type: 'EXPENSE',
+      tx_date: txDate,
+      amount: formatCny(rule.amount),
+      discount: '0.00',
+      budget_pool_id: sanitizePoolId(rule.budget_pool_id) ?? 'POOL_FIXED',
+      merchant_or_note: rule.title,
+      recurring_rule_id: Number(rule.id),
+    });
+  }
+
+  // ==========================================================================
+  // Sync, Conflicts, Backup & Reseed
+  // ==========================================================================
+
+  private recordOpLog(entry: SyncOpLogEntry): void {
+    this.db
+      .prepare(`
+        INSERT OR IGNORE INTO sync_oplog (
+          hlc, node_id, entity_type, entity_id, op_type, payload_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        entry.hlc,
+        entry.node_id,
+        entry.entity_type,
+        entry.entity_id,
+        entry.op_type,
+        entry.payload_json,
+        entry.created_at
+      );
+  }
+
+  private isIncomingHlcStale(
+    existingHlc: string | null | undefined,
+    incomingHlc: string | null | undefined
+  ): boolean {
+    if (!existingHlc || !incomingHlc) return false;
+    try {
+      return HybridLogicalClock.compare(existingHlc, incomingHlc) > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  private upsertTransactionAggregate(
+    rawTx: any,
+    opts?: { hlc?: string | null; respectNewerHlc?: boolean }
+  ): void {
+    const norm = normalizeLegacyTxPayload(rawTx);
+    const h = norm?.header;
+    const items: any[] = Array.isArray(norm?.items) ? norm.items : [];
+    if (!h?.id || (h.tx_type !== 'EXPENSE' && h.tx_type !== 'INCOME')) return;
+
+    const existing = this.db
+      .prepare('SELECT updated_hlc FROM transaction_headers WHERE id = ?')
+      .get(h.id) as { updated_hlc: string | null } | undefined;
+    const targetHlc = opts?.hlc ?? h.updated_hlc ?? null;
+    if (opts?.respectNewerHlc && existing && this.isIncomingHlcStale(existing.updated_hlc, targetHlc)) {
+      return;
+    }
+
+    this.db
+      .prepare(`
+        INSERT INTO transaction_headers (
+          id, tx_date, tx_timestamp, tx_type, total_gross, discount, total_net,
+          allocation_mode, raw_input_text, merchant_or_note, recurring_rule_id,
+          is_deleted, updated_hlc, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          tx_date=excluded.tx_date,
+          tx_timestamp=excluded.tx_timestamp,
+          tx_type=excluded.tx_type,
+          total_gross=excluded.total_gross,
+          discount=excluded.discount,
+          total_net=excluded.total_net,
+          allocation_mode=excluded.allocation_mode,
+          raw_input_text=excluded.raw_input_text,
+          merchant_or_note=excluded.merchant_or_note,
+          recurring_rule_id=excluded.recurring_rule_id,
+          is_deleted=excluded.is_deleted,
+          updated_hlc=excluded.updated_hlc
+      `)
+      .run(
+        h.id,
+        normalizeIsoDateStrict(h.tx_date) ?? h.tx_date,
+        h.tx_timestamp,
+        h.tx_type,
+        h.total_gross,
+        h.discount,
+        h.total_net,
+        h.allocation_mode,
+        h.raw_input_text,
+        h.merchant_or_note,
+        h.recurring_rule_id ?? null,
+        h.is_deleted ? 1 : 0,
+        targetHlc,
+        h.created_at
+      );
+
+    this.db.prepare('DELETE FROM transaction_items WHERE header_id = ?').run(h.id);
+    const insItem = this.db.prepare(`
+      INSERT INTO transaction_items (
+        header_id, item_index, item_name, budget_pool_id, project_tag_id,
+        item_gross, allocated_discount, item_net, is_primary_item, raw_formula_expr
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      insItem.run(
+        h.id,
+        it.item_index ?? i,
+        it.item_name,
+        sanitizePoolId(it.budget_pool_id),
+        it.project_tag_id ?? null,
+        it.item_gross,
+        it.allocated_discount,
+        it.item_net,
+        it.is_primary_item ? 1 : 0,
+        it.raw_formula_expr ?? null
+      );
+    }
+  }
+
   public applyRemoteOpLogs(incomingOps: SyncOpLogEntry[]): {
     appliedCount: number;
     conflicts: SyncConflict[];
   } {
-    if (incomingOps.length === 0) {
-      return { appliedCount: 0, conflicts: [] };
-    }
+    if (incomingOps.length === 0) return { appliedCount: 0, conflicts: [] };
 
-    const filteredIncomingOps: SyncOpLogEntry[] = [];
+    const filtered: SyncOpLogEntry[] = [];
     for (const op of incomingOps) {
-      const entityType = op.entity_type as string;
-      if (
-        entityType === 'VOUCHER' ||
-        entityType === 'ACCOUNT' ||
-        entityType === 'FIXED_ASSET'
-      ) {
-        continue;
-      }
-      if (entityType === 'TRANSACTION') {
+      if (IGNORED_ENTITY_TYPES.has(op.entity_type as string)) continue;
+      if (op.entity_type === 'TRANSACTION') {
         try {
-          const parsedPayload = JSON.parse(op.payload_json);
-          const h = parsedPayload?.header ?? parsedPayload;
-          if (
-            h?.tx_type != null &&
-            h.tx_type !== 'EXPENSE' &&
-            h.tx_type !== 'INCOME'
-          ) {
+          const parsed = JSON.parse(op.payload_json);
+          const h = parsed?.header ?? parsed;
+          if (h?.tx_type != null && h.tx_type !== 'EXPENSE' && h.tx_type !== 'INCOME') {
             continue;
           }
-          if (
-            (h && 'applied_voucher_id' in h) ||
-            (parsedPayload && 'appliedVoucherId' in parsedPayload)
-          ) {
-            if (h) delete h.applied_voucher_id;
-            if (parsedPayload && 'appliedVoucherId' in parsedPayload) {
-              delete parsedPayload.appliedVoucherId;
-            }
-            filteredIncomingOps.push({
-              ...op,
-              payload_json: JSON.stringify(parsedPayload),
-            });
-            continue;
-          }
+          filtered.push({
+            ...op,
+            payload_json: JSON.stringify(normalizeLegacyTxPayload(parsed)),
+          });
+          continue;
         } catch {
-          // Keep op as-is if JSON parse fails
+          // keep as-is
         }
       }
-      filteredIncomingOps.push(op);
+      filtered.push(op);
     }
 
-    if (filteredIncomingOps.length === 0) {
+    if (filtered.length === 0) {
       return { appliedCount: incomingOps.length, conflicts: [] };
     }
 
     const existingOps = this.getOpLogs();
-    const { winningEntities, detectedConflicts } = mergeOpLogEntries(
-      existingOps,
-      filteredIncomingOps
-    );
+    const { winningEntities, detectedConflicts } = mergeOpLogEntries(existingOps, filtered);
     const cleanConflicts = detectedConflicts.filter(
-      (c) => (c.conflict_type as string) !== 'VOUCHER_DOUBLE_SPEND'
+      (c) => (c.conflict_type as string) === 'CONCURRENT_TX_EDIT'
     );
 
-    // 1. 批量保存所有新操作入 sync_oplog
-    const insertOpStmt = this.db.prepare(`
-      INSERT OR IGNORE INTO sync_oplog (hlc, node_id, entity_type, entity_id, op_type, payload_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const op of filteredIncomingOps) {
-      insertOpStmt.run(
-        op.hlc,
-        op.node_id,
-        op.entity_type,
-        op.entity_id,
-        op.op_type,
-        op.payload_json,
-        op.created_at
-      );
-    }
-
-    // 2. 记录检测到的冲突
-    const insertConflictStmt = this.db.prepare(`
-      INSERT OR IGNORE INTO sync_conflicts (
-        id, conflict_type, entity_id, winner_hlc, loser_hlc,
-        winner_summary, loser_summary, loser_payload_json, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const c of cleanConflicts) {
-      insertConflictStmt.run(
-        c.id,
-        c.conflict_type,
-        c.entity_id,
-        c.winner_hlc,
-        c.loser_hlc,
-        c.winner_summary,
-        c.loser_summary,
-        c.loser_payload_json,
-        c.status,
-        c.created_at
-      );
-    }
-
-    // 3. 将胜出实体的最新状态重放至业务表
-    // 按实体依赖顺序排序：
-    // BUDGET_POOL (1) -> CATEGORY (2) -> PROJECT_TAG (3) -> MONTHLY_BUDGET/BUDGET (6) -> RECURRING_RULE (7) -> TRANSACTION (9)
     const entityOrder: Record<string, number> = {
       BUDGET_POOL: 1,
-      CATEGORY: 2,
-      PROJECT_TAG: 3,
-      MONTHLY_BUDGET: 6,
-      BUDGET: 6,
-      RECURRING_RULE: 7,
-      TRANSACTION: 9,
+      PROJECT_TAG: 2,
+      MONTHLY_BUDGET: 3,
+      BUDGET: 3,
+      RECURRING_RULE: 4,
+      TRANSACTION: 5,
     };
-    const sortedWinningOps = Array.from(winningEntities.values()).sort(
+    const sortedWinning = Array.from(winningEntities.values()).sort(
       (a, b) => (entityOrder[a.entity_type] ?? 99) - (entityOrder[b.entity_type] ?? 99)
     );
 
     this.runInTransaction(
       () => {
-        // 1. 批量保存所有新操作入 sync_oplog
-        const insertOpStmt = this.db.prepare(`
-          INSERT OR IGNORE INTO sync_oplog (hlc, node_id, entity_type, entity_id, op_type, payload_json, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `);
-        for (const op of filteredIncomingOps) {
-          insertOpStmt.run(
-            op.hlc,
-            op.node_id,
-            op.entity_type,
-            op.entity_id,
-            op.op_type,
-            op.payload_json,
-            op.created_at
-          );
+        for (const op of filtered) {
+          this.recordOpLog(op);
         }
-
-        // 2. 记录检测到的冲突
-        const insertConflictStmt = this.db.prepare(`
+        const insConflict = this.db.prepare(`
           INSERT OR IGNORE INTO sync_conflicts (
             id, conflict_type, entity_id, winner_hlc, loser_hlc,
             winner_summary, loser_summary, loser_payload_json, status, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         for (const c of cleanConflicts) {
-          insertConflictStmt.run(
+          insConflict.run(
             c.id,
             c.conflict_type,
             c.entity_id,
@@ -1432,174 +1930,120 @@ export class LedgerRepository {
           );
         }
 
-        // 3. 将胜出实体的最新状态重放至业务表
-        for (const winningOp of sortedWinningOps) {
+        for (const win of sortedWinning) {
           let payload: any = {};
           try {
-            payload = JSON.parse(winningOp.payload_json);
+            payload = JSON.parse(win.payload_json);
           } catch {
-            payload = {};
+            continue;
           }
-
-          if (winningOp.entity_type === 'BUDGET_POOL') {
-            const poolId = payload.id || winningOp.entity_id;
-            if (poolId === 'POOL_FUND' || poolId === 'POOL_ASSET') {
-              continue;
+          if (win.entity_type === 'BUDGET_POOL') {
+            if (win.op_type === 'DELETE') {
+              this.db.prepare('DELETE FROM budget_pools WHERE id = ?').run(win.entity_id);
+            } else if (payload.id && payload.name && payload.id !== 'POOL_FUND' && payload.id !== 'POOL_ASSET') {
+              this.db
+                .prepare(`
+                  INSERT OR REPLACE INTO budget_pools (
+                    id, name, pool_type, is_monthly_budget, rollover_strategy, description, keywords, sort_order
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                `)
+                .run(
+                  payload.id,
+                  payload.name,
+                  sanitizePoolType(payload.pool_type),
+                  payload.is_monthly_budget === false ? 0 : 1,
+                  sanitizeRolloverStrategy(payload.rollover_strategy),
+                  payload.description ?? null,
+                  payload.keywords ?? null,
+                  payload.sort_order ?? 50
+                );
             }
-            if (winningOp.op_type === 'DELETE') {
-              this.db.prepare('DELETE FROM monthly_budgets WHERE pool_id = ?').run(winningOp.entity_id);
-              this.db.prepare('DELETE FROM budget_pools WHERE id = ?').run(winningOp.entity_id);
-            } else {
-              const safePoolType =
-                (payload.pool_type as string) === 'CAPITAL_ASSET'
-                  ? 'FLEX'
-                  : payload.pool_type;
-              this.db.prepare(`
-                INSERT OR REPLACE INTO budget_pools (
-                  id, name, pool_type, is_monthly_budget, rollover_strategy, description, sort_order
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-              `).run(
-                poolId,
-                payload.name,
-                safePoolType,
-                payload.is_monthly_budget ? 1 : 0,
-                payload.rollover_strategy ?? 'ACCUMULATE',
-                payload.description ?? null,
-                payload.sort_order ?? 100
-              );
+          } else if (win.entity_type === 'PROJECT_TAG') {
+            if (win.op_type === 'DELETE') {
+              this.db.prepare('DELETE FROM projects_and_tags WHERE id = ?').run(win.entity_id);
+            } else if (payload.id && payload.name) {
+              this.db
+                .prepare(`
+                  INSERT OR REPLACE INTO projects_and_tags (
+                    id, name, tag_type, target_budget, start_date, end_date, is_active
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                `)
+                .run(
+                  payload.id,
+                  payload.name,
+                  payload.tag_type ?? 'PROJECT',
+                  payload.target_budget != null ? formatCny(payload.target_budget) : null,
+                  normalizeIsoDateStrict(payload.start_date),
+                  normalizeIsoDateStrict(payload.end_date),
+                  payload.is_active === false ? 0 : 1
+                );
             }
-          } else if (winningOp.entity_type === 'CATEGORY') {
-            if (winningOp.op_type === 'DELETE') {
-              this.db.prepare('DELETE FROM categories WHERE id = ?').run(winningOp.entity_id);
-            } else {
-              this.db.prepare(`
-                INSERT OR REPLACE INTO categories (
-                  id, parent_id, name, default_pool_id, icon_name, keywords, sort_order
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-              `).run(
-                payload.id || winningOp.entity_id,
-                payload.parent_id ?? null,
-                payload.name,
-                payload.default_pool_id,
-                payload.icon_name ?? null,
-                payload.keywords ?? null,
-                payload.sort_order ?? 100
-              );
-            }
-          } else if (winningOp.entity_type === 'PROJECT_TAG') {
-            if (winningOp.op_type === 'DELETE') {
-              this.db.prepare('DELETE FROM projects_and_tags WHERE id = ?').run(winningOp.entity_id);
-            } else {
-              this.db.prepare(`
-                INSERT OR REPLACE INTO projects_and_tags (
-                  id, name, tag_type, target_budget, start_date, end_date, is_active
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-              `).run(
-                payload.id || winningOp.entity_id,
-                payload.name,
-                payload.tag_type,
-                payload.target_budget != null ? formatCny(payload.target_budget) : null,
-                payload.start_date ?? null,
-                payload.end_date ?? null,
-                payload.is_active ? 1 : 0
-              );
-            }
-          } else if ((winningOp.entity_type as string) === 'ACCOUNT') {
-            // 账户体系已彻底移除，兼容忽略历史遗留的 ACCOUNT 同步日志
-            continue;
-          } else if ((winningOp.entity_type as string) === 'VOUCHER') {
-            // 卡包功能已彻底移除，兼容忽略历史遗留的 VOUCHER 同步日志
-            continue;
-          } else if (winningOp.entity_type === 'MONTHLY_BUDGET' || winningOp.entity_type === 'BUDGET') {
-            if (winningOp.op_type === 'DELETE') {
-              this.db.prepare(
-                "DELETE FROM monthly_budgets WHERE id = ? OR (year_month || ':' || pool_id) = ?"
-              ).run(winningOp.entity_id, winningOp.entity_id);
+          } else if (win.entity_type === 'MONTHLY_BUDGET' || win.entity_type === 'BUDGET') {
+            if (win.op_type === 'DELETE') {
+              this.db
+                .prepare("DELETE FROM monthly_budgets WHERE id = ? OR (year_month || ':' || pool_id) = ?")
+                .run(win.entity_id, win.entity_id);
             } else if (payload.year_month && payload.pool_id) {
-              this.db.prepare(`
-                INSERT INTO monthly_budgets (
-                  year_month, pool_id, base_allocation, rollover_from_prev, reserved_fixed, swept_to_fund, note
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(year_month, pool_id) DO UPDATE SET
-                  base_allocation=excluded.base_allocation,
-                  rollover_from_prev=excluded.rollover_from_prev,
-                  reserved_fixed=excluded.reserved_fixed,
-                  swept_to_fund=excluded.swept_to_fund,
-                  note=excluded.note
-              `).run(
-                payload.year_month,
-                payload.pool_id,
-                formatCny(payload.base_allocation ?? 0),
-                formatCny(payload.rollover_from_prev ?? 0),
-                formatCny(payload.reserved_fixed ?? 0),
-                formatCny(payload.swept_to_fund ?? 0),
-                payload.note ?? null
-              );
+              const pid = sanitizePoolId(payload.pool_id);
+              if (!pid) continue;
+              this.db
+                .prepare(`
+                  INSERT INTO monthly_budgets (year_month, pool_id, base_allocation, note)
+                  VALUES (?, ?, ?, ?)
+                  ON CONFLICT(year_month, pool_id) DO UPDATE SET
+                    base_allocation=excluded.base_allocation,
+                    note=excluded.note
+                `)
+                .run(
+                  payload.year_month,
+                  pid,
+                  formatCny(payload.base_allocation ?? 0),
+                  payload.note ?? null
+                );
             }
-          } else if (winningOp.entity_type === 'RECURRING_RULE') {
-            if (winningOp.op_type === 'DELETE') {
-              this.db.prepare('DELETE FROM recurring_rules WHERE id = ?').run(winningOp.entity_id);
-            } else {
-              if (payload.rule_type === 'AUTO_INVEST') {
-                continue;
-              }
-              const safeRulePoolId =
-                payload.budget_pool_id === 'POOL_FUND' || payload.budget_pool_id === 'POOL_ASSET'
-                  ? 'POOL_FLEX'
-                  : (payload.budget_pool_id ?? null);
-              this.db.prepare(`
-                INSERT OR REPLACE INTO recurring_rules (
-                  id, title, rule_type, cron_cycle, trigger_day, currency, amount,
-                  category_id, budget_pool_id, auto_reserve_budget, is_active
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              `).run(
-                payload.id || Number(winningOp.entity_id),
-                payload.title,
-                payload.rule_type,
-                payload.cron_cycle,
-                payload.trigger_day,
-                payload.currency ?? 'CNY',
-                formatCny(payload.amount),
-                payload.category_id ?? null,
-                safeRulePoolId,
-                payload.auto_reserve_budget ? 1 : 0,
-                payload.is_active ? 1 : 0
-              );
+          } else if (win.entity_type === 'RECURRING_RULE') {
+            if (win.op_type === 'DELETE') {
+              this.db.prepare('DELETE FROM recurring_rules WHERE id = ?').run(win.entity_id);
+            } else if (payload.rule_type !== 'AUTO_INVEST') {
+              this.db
+                .prepare(`
+                  INSERT OR REPLACE INTO recurring_rules (
+                    id, title, cron_cycle, trigger_day, amount, budget_pool_id, is_active
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                `)
+                .run(
+                  payload.id || Number(win.entity_id),
+                  payload.title,
+                  payload.cron_cycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY',
+                  Math.min(31, Math.max(1, Number(payload.trigger_day ?? 1))),
+                  formatCny(payload.amount ?? 0),
+                  sanitizePoolId(payload.budget_pool_id),
+                  payload.is_active === false ? 0 : 1
+                );
             }
-          } else if ((winningOp.entity_type as string) === 'FIXED_ASSET') {
-            // 固定资产功能已移除，兼容忽略历史同步日志
-            continue;
-          } else if (winningOp.entity_type === 'TRANSACTION') {
-            const header = payload.header ?? payload;
-            const items = Array.isArray(payload.items) ? payload.items : [];
-            const txId = header?.id || winningOp.entity_id;
-
-            if (winningOp.op_type === 'DELETE' || header?.is_deleted) {
+          } else if (win.entity_type === 'TRANSACTION') {
+            const h = payload.header ?? payload;
+            const txId = h?.id || win.entity_id;
+            if (win.op_type === 'DELETE' || h?.is_deleted) {
               const existingRow = this.db
                 .prepare('SELECT updated_hlc FROM transaction_headers WHERE id = ?')
                 .get(txId) as { updated_hlc: string | null } | undefined;
               if (existingRow) {
-                if (!this.isIncomingHlcStale(existingRow.updated_hlc, winningOp.hlc)) {
+                if (!this.isIncomingHlcStale(existingRow.updated_hlc, win.hlc)) {
                   this.db
-                    .prepare(
-                      'UPDATE transaction_headers SET is_deleted = 1, updated_hlc = ? WHERE id = ?'
-                    )
-                    .run(winningOp.hlc, txId);
+                    .prepare('UPDATE transaction_headers SET is_deleted = 1, updated_hlc = ? WHERE id = ?')
+                    .run(win.hlc, txId);
                 }
-              } else if (
-                txId &&
-                header?.tx_date &&
-                (header.tx_type === 'EXPENSE' || header.tx_type === 'INCOME')
-              ) {
+              } else if (txId && h?.tx_date && (h.tx_type === 'EXPENSE' || h.tx_type === 'INCOME')) {
                 this.upsertTransactionAggregate(
-                  { header: { ...header, id: txId, is_deleted: true }, items },
-                  { hlc: winningOp.hlc, respectNewerHlc: true }
+                  { header: { ...h, id: txId, is_deleted: true }, items: payload.items ?? [] },
+                  { hlc: win.hlc, respectNewerHlc: true }
                 );
               }
             } else {
               this.upsertTransactionAggregate(
-                { header: { ...header, id: txId, is_deleted: false }, items },
-                { hlc: winningOp.hlc, respectNewerHlc: true }
+                { header: { ...h, id: txId, is_deleted: false }, items: payload.items ?? [] },
+                { hlc: win.hlc, respectNewerHlc: true }
               );
             }
           }
@@ -1608,256 +2052,69 @@ export class LedgerRepository {
       { disableForeignKeys: true }
     );
 
-    // 推进本地混合逻辑时钟
-    for (const op of filteredIncomingOps) {
+    for (const op of filtered) {
       this.hlc.receive(op.hlc);
     }
 
     return { appliedCount: incomingOps.length, conflicts: cleanConflicts };
   }
 
-  /**
-   * 判断传入 HLC 是否严格落后于本地已落库的 HLC（防止旧 oplog 回退新快照）
-   */
-  private isIncomingHlcStale(
-    existingHlc: string | null | undefined,
-    incomingHlc: string | null | undefined
-  ): boolean {
-    if (!existingHlc || !incomingHlc) {
-      return false;
-    }
-    try {
-      return HybridLogicalClock.compare(existingHlc, incomingHlc) > 0;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * 写入/覆盖单笔交易聚合实体（兼容 Flutter 缺少 tx_timestamp、items 使用 tx_id+item_index 以及可空 category_id/budget_pool_id）
-   */
-  private upsertTransactionAggregate(
-    rawTx: any,
-    opts?: { hlc?: string | null; respectNewerHlc?: boolean }
-  ): void {
-    const header = rawTx?.header ?? rawTx;
-    const items: any[] = Array.isArray(rawTx?.items) ? rawTx.items : [];
-    if (
-      !header?.id ||
-      (header.tx_type !== 'EXPENSE' && header.tx_type !== 'INCOME')
-    ) {
-      return;
-    }
-
-    const txId = String(header.id);
-    const nextHlc = opts?.hlc ?? header.updated_hlc ?? null;
-    if (opts?.respectNewerHlc && nextHlc) {
-      const existingRow = this.db
-        .prepare('SELECT updated_hlc FROM transaction_headers WHERE id = ?')
-        .get(txId) as { updated_hlc: string | null } | undefined;
-      if (this.isIncomingHlcStale(existingRow?.updated_hlc, nextHlc)) {
-        return;
-      }
-    }
-
-    const txTimestamp =
-      header.tx_timestamp ||
-      header.created_at ||
-      (header.tx_date
-        ? `${String(header.tx_date).slice(0, 10)}T00:00:00.000Z`
-        : new Date().toISOString());
-    const createdAt = header.created_at || txTimestamp;
-    const isDeleted = header.is_deleted ? 1 : 0;
-
-    this.db
-      .prepare(
-        `
-      INSERT INTO transaction_headers (
-        id, tx_date, tx_timestamp, tx_type,
-        total_gross, platform_discount, payment_discount, total_net,
-        allocation_mode, original_currency, original_amount, exchange_rate,
-        settlement_status, hold_amount_cny, fx_cashback_rate, settled_at, raw_input_text,
-        merchant_or_note, is_deleted, updated_hlc, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        tx_date=excluded.tx_date,
-        tx_timestamp=excluded.tx_timestamp,
-        tx_type=excluded.tx_type,
-        total_gross=excluded.total_gross,
-        platform_discount=excluded.platform_discount,
-        payment_discount=excluded.payment_discount,
-        total_net=excluded.total_net,
-        allocation_mode=excluded.allocation_mode,
-        original_currency=excluded.original_currency,
-        original_amount=excluded.original_amount,
-        exchange_rate=excluded.exchange_rate,
-        settlement_status=excluded.settlement_status,
-        hold_amount_cny=excluded.hold_amount_cny,
-        fx_cashback_rate=excluded.fx_cashback_rate,
-        settled_at=excluded.settled_at,
-        raw_input_text=excluded.raw_input_text,
-        merchant_or_note=excluded.merchant_or_note,
-        is_deleted=excluded.is_deleted,
-        updated_hlc=excluded.updated_hlc,
-        created_at=excluded.created_at
-    `
-      )
-      .run(
-        txId,
-        header.tx_date,
-        txTimestamp,
-        header.tx_type,
-        formatCny(header.total_gross),
-        formatCny(header.platform_discount ?? 0),
-        formatCny(header.payment_discount ?? 0),
-        formatCny(header.total_net),
-        header.allocation_mode ?? 'SINGLE',
-        header.original_currency ?? 'CNY',
-        header.original_amount != null
-          ? formatCny(header.original_amount)
-          : null,
-        header.exchange_rate ? formatRate(header.exchange_rate) : '1.000000',
-        header.settlement_status ?? 'SETTLED',
-        formatCny(header.hold_amount_cny ?? 0),
-        header.fx_cashback_rate != null && header.fx_cashback_rate !== ''
-          ? Number(header.fx_cashback_rate).toFixed(4)
-          : null,
-        header.settled_at ?? null,
-        header.raw_input_text ?? null,
-        header.merchant_or_note ?? null,
-        isDeleted,
-        nextHlc,
-        createdAt
-      );
-
-    // 覆盖更新子明细
-    this.db
-      .prepare('DELETE FROM transaction_items WHERE header_id = ?')
-      .run(txId);
-
-    const insertItem = this.db.prepare(`
-      INSERT INTO transaction_items (
-        header_id, item_index, item_name, category_id, budget_pool_id, project_tag_id,
-        item_gross, allocated_discount, item_net, is_primary_item, raw_formula_expr
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    items.forEach((it, idx) => {
-      const itemIndex =
-        typeof it.item_index === 'number' && Number.isFinite(it.item_index)
-          ? Math.trunc(it.item_index)
-          : idx;
-      const categoryId =
-        it.category_id != null && String(it.category_id).trim() !== ''
-          ? String(it.category_id)
-          : null;
-      const rawPool =
-        it.budget_pool_id != null && String(it.budget_pool_id).trim() !== ''
-          ? String(it.budget_pool_id)
-          : null;
-      const budgetPoolId =
-        rawPool === 'POOL_FUND' || rawPool === 'POOL_ASSET'
-          ? 'POOL_FLEX'
-          : rawPool;
-      const projectTagId =
-        it.project_tag_id != null && String(it.project_tag_id).trim() !== ''
-          ? String(it.project_tag_id)
-          : null;
-
-      insertItem.run(
-        txId,
-        itemIndex,
-        it.item_name,
-        categoryId,
-        budgetPoolId,
-        projectTagId,
-        formatCny(it.item_gross),
-        formatCny(it.allocated_discount ?? 0),
-        formatCny(it.item_net),
-        it.is_primary_item ? 1 : 0,
-        it.raw_formula_expr ?? null
-      );
-    });
-  }
-
-  /**
-   * 导出全部应用级配置键值 (app_settings)
-   */
   public getSettings(): Record<string, string> {
     const rows = this.db
       .prepare('SELECT key, value FROM app_settings ORDER BY key ASC')
       .all() as Array<{ key: string; value: string }>;
     const out: Record<string, string> = {};
-    for (const row of rows) {
-      out[row.key] = row.value;
-    }
+    for (const row of rows) out[row.key] = row.value;
     return out;
   }
 
   public upsertSetting(key: string, value: string, hlc?: string | null): void {
+    if (LEGACY_FX_SETTING_KEYS.includes(key)) return;
     this.db
-      .prepare(
-        `
-      INSERT INTO app_settings (key, value, updated_hlc, updated_at)
-      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(key) DO UPDATE SET
-        value=excluded.value,
-        updated_hlc=excluded.updated_hlc,
-        updated_at=CURRENT_TIMESTAMP
-    `
-      )
+      .prepare(`
+        INSERT INTO app_settings (key, value, updated_hlc, updated_at)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(key) DO UPDATE SET
+          value=excluded.value,
+          updated_hlc=excluded.updated_hlc,
+          updated_at=CURRENT_TIMESTAMP
+      `)
       .run(key, value, hlc ?? null);
   }
 
-  public replaceSettings(
-    settings: Record<string, string>,
-    hlc?: string | null
-  ): void {
+  public replaceSettings(settings: Record<string, string>, hlc?: string | null): void {
     this.runInTransaction(() => {
       this.db.exec('DELETE FROM app_settings;');
-      const stmt = this.db.prepare(
-        `
+      const stmt = this.db.prepare(`
         INSERT INTO app_settings (key, value, updated_hlc, updated_at)
         VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-      `
-      );
+      `);
       for (const [k, v] of Object.entries(settings)) {
-        if (k.trim() === '') continue;
+        if (!k.trim() || LEGACY_FX_SETTING_KEYS.includes(k)) continue;
         stmt.run(k, v == null ? '' : String(v), hlc ?? null);
       }
     });
   }
 
-  /**
-   * 导出全部同步日志
-   */
   public getOpLogs(): SyncOpLogEntry[] {
     return this.db
       .prepare('SELECT * FROM sync_oplog ORDER BY hlc ASC')
-      .all() as any[];
+      .all() as unknown as SyncOpLogEntry[];
   }
 
-  /**
-   * 导出完整备份快照包（用于全量同步与冷备恢复）
-   * 注意：app_settings 为空时不附带 settings 字段，避免覆盖 Flutter 本地配置。
-   */
   public exportFullSyncBundle(): FullSyncBundle {
     const oplogs = this.getOpLogs();
-    const monthlyBudgets = this.db
-      .prepare('SELECT * FROM monthly_budgets')
-      .all() as any[];
-    const budgetPools = this.db
-      .prepare('SELECT * FROM budget_pools ORDER BY sort_order ASC')
-      .all() as any[];
-    const categories = this.db
-      .prepare('SELECT * FROM categories ORDER BY sort_order ASC')
-      .all() as any[];
-    const projectTags = this.db
-      .prepare('SELECT * FROM projects_and_tags ORDER BY id ASC')
-      .all() as any[];
-    const recurringRules = this.db
-      .prepare('SELECT * FROM recurring_rules ORDER BY id ASC')
-      .all() as any[];
+    const monthlyBudgets = (
+      this.db.prepare('SELECT * FROM monthly_budgets ORDER BY year_month ASC, pool_id ASC').all() as any[]
+    ).map((b) => ({
+      id: b.id,
+      year_month: b.year_month,
+      pool_id: b.pool_id,
+      base_allocation: formatCny(b.base_allocation),
+      note: b.note ?? null,
+    }));
+    const budgetPools = this.getBudgetPools();
+    const { projectTags, recurringRules } = this.getMetadata();
     const transactions = this.getAllTransactions(true);
     const settings = this.getSettings();
 
@@ -1865,7 +2122,6 @@ export class LedgerRepository {
       nodeId: this.nodeId,
       exportedAt: new Date().toISOString(),
       budgetPools,
-      categories,
       projectTags,
       recurringRules,
       oplogs,
@@ -1879,13 +2135,11 @@ export class LedgerRepository {
   }
 
   /**
-   * 在服务端炸机/空库时从完整快照包 100% 原子幂等恢复
-   * 兼容 Flutter oplog 压缩（先恢复 transactions 快照与 settings，再重放增量 oplogs）
+   * Atomically restore DB from either a v2 or legacy v1 FullSyncBundle.
    */
-  public reseedFromBundle(bundle: FullSyncBundle): void {
+  public reseedFromBundle(bundle: FullSyncBundle & { categories?: any[] }): void {
     this.runInTransaction(
       () => {
-        // 1. 清空现有业务表数据（保留 sync_meta 与 schema_migrations）并重新初始化
         this.db.exec(`
           DELETE FROM transaction_items;
           DELETE FROM transaction_headers;
@@ -1894,239 +2148,161 @@ export class LedgerRepository {
           DELETE FROM monthly_budgets;
           DELETE FROM recurring_rules;
           DELETE FROM projects_and_tags;
-          DELETE FROM categories;
           DELETE FROM budget_pools;
           DELETE FROM app_settings;
         `);
-        this.db.exec(SCHEMA_SQL);
-        this.db.exec(SEED_SQL);
 
-        // 2. 还原预算池
-        if (bundle.budgetPools && bundle.budgetPools.length > 0) {
-          const stmt = this.db.prepare(`
-            INSERT OR REPLACE INTO budget_pools (id, name, pool_type, is_monthly_budget, rollover_strategy, description, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-          `);
-          for (const p of bundle.budgetPools) {
-            if (p.id === 'POOL_FUND' || p.id === 'POOL_ASSET') {
-              continue;
-            }
-            const safePoolType =
-              (p.pool_type as string) === 'CAPITAL_ASSET'
-                ? 'FLEX'
-                : p.pool_type;
-            stmt.run(
-              p.id,
-              p.name,
-              safePoolType,
-              p.is_monthly_budget ? 1 : 0,
-              p.rollover_strategy ?? 'ACCUMULATE',
-              p.description ?? null,
-              p.sort_order ?? 100
-            );
-          }
+        // Merge any legacy categories keywords if importing a v1 bundle
+        const legacyKwByPool = new Map<string, string[]>();
+        for (const dp of DEFAULT_BUDGET_POOLS) {
+          if (dp.keywords) legacyKwByPool.set(dp.id, [dp.keywords]);
         }
-
-        // 3. 还原分类
-        if (bundle.categories && bundle.categories.length > 0) {
-          const stmt = this.db.prepare(`
-            INSERT OR REPLACE INTO categories (id, parent_id, name, default_pool_id, icon_name, keywords, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-          `);
+        if (Array.isArray(bundle.categories)) {
           for (const c of bundle.categories) {
-            const safePoolId =
-              c.default_pool_id === 'POOL_FUND' || c.default_pool_id === 'POOL_ASSET'
-                ? 'POOL_FLEX'
-                : c.default_pool_id;
-            stmt.run(
-              c.id,
-              c.parent_id ?? null,
-              c.name,
-              safePoolId,
-              c.icon_name ?? null,
-              c.keywords ?? null,
-              c.sort_order ?? 100
-            );
+            const pid = sanitizePoolId(c.default_pool_id);
+            if (!pid || !c.keywords) continue;
+            const list = legacyKwByPool.get(pid) ?? [];
+            list.push(c.keywords);
+            legacyKwByPool.set(pid, list);
           }
         }
 
-        // 4. 还原项目与标签
-        if (bundle.projectTags && bundle.projectTags.length > 0) {
-          const stmt = this.db.prepare(`
-            INSERT OR REPLACE INTO projects_and_tags (id, name, tag_type, target_budget, start_date, end_date, is_active)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+        const pools = Array.isArray(bundle.budgetPools) && bundle.budgetPools.length > 0
+          ? bundle.budgetPools
+          : DEFAULT_BUDGET_POOLS;
+        const insPool = this.db.prepare(`
+          INSERT OR REPLACE INTO budget_pools (
+            id, name, pool_type, is_monthly_budget, rollover_strategy, description, keywords, sort_order
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const p of pools) {
+          if (p.id === 'POOL_FUND' || p.id === 'POOL_ASSET') continue;
+          const kw = mergeKeywordStrings(p.keywords, ...(legacyKwByPool.get(p.id) ?? []));
+          insPool.run(
+            p.id,
+            p.name,
+            sanitizePoolType(p.pool_type),
+            p.is_monthly_budget === false ? 0 : 1,
+            sanitizeRolloverStrategy(p.rollover_strategy),
+            p.description ?? null,
+            kw,
+            p.sort_order ?? 50
+          );
+        }
+
+        if (Array.isArray(bundle.projectTags)) {
+          const insTag = this.db.prepare(`
+            INSERT OR REPLACE INTO projects_and_tags (
+              id, name, tag_type, target_budget, start_date, end_date, is_active
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
           `);
           for (const t of bundle.projectTags) {
-            stmt.run(
+            insTag.run(
               t.id,
               t.name,
-              t.tag_type,
+              t.tag_type ?? 'PROJECT',
               t.target_budget != null ? formatCny(t.target_budget) : null,
-              t.start_date ?? null,
-              t.end_date ?? null,
-              t.is_active ? 1 : 0
+              normalizeIsoDateStrict(t.start_date),
+              normalizeIsoDateStrict(t.end_date),
+              t.is_active === false ? 0 : 1
             );
           }
         }
 
-        // 5. 还原月度预算
-        if (bundle.monthlyBudgets && bundle.monthlyBudgets.length > 0) {
-          const stmt = this.db.prepare(`
-            INSERT INTO monthly_budgets (
-              year_month, pool_id, base_allocation, rollover_from_prev, reserved_fixed, swept_to_fund, note
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(year_month, pool_id) DO UPDATE SET
-              base_allocation=excluded.base_allocation,
-              rollover_from_prev=excluded.rollover_from_prev,
-              reserved_fixed=excluded.reserved_fixed,
-              swept_to_fund=excluded.swept_to_fund,
-              note=excluded.note
-          `);
-          for (const b of bundle.monthlyBudgets) {
-            if (b.pool_id === 'POOL_FUND' || b.pool_id === 'POOL_ASSET') {
-              continue;
-            }
-            stmt.run(
-              b.year_month,
-              b.pool_id,
-              formatCny(b.base_allocation ?? 0),
-              formatCny(b.rollover_from_prev ?? 0),
-              formatCny(b.reserved_fixed ?? 0),
-              formatCny(b.swept_to_fund ?? 0),
-              b.note ?? null
-            );
-          }
-        }
-
-        // 6. 还原周期性规则
-        if (bundle.recurringRules && bundle.recurringRules.length > 0) {
-          const stmt = this.db.prepare(`
+        if (Array.isArray(bundle.recurringRules)) {
+          const insRule = this.db.prepare(`
             INSERT OR REPLACE INTO recurring_rules (
-              id, title, rule_type, cron_cycle, trigger_day, currency, amount,
-              category_id, budget_pool_id, auto_reserve_budget, is_active
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              id, title, cron_cycle, trigger_day, amount, budget_pool_id, is_active
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
           `);
-          for (const r of bundle.recurringRules) {
-            if ((r.rule_type as string) === 'AUTO_INVEST') {
-              continue;
-            }
-            const safeRulePoolId =
-              r.budget_pool_id === 'POOL_FUND' || r.budget_pool_id === 'POOL_ASSET'
-                ? 'POOL_FLEX'
-                : (r.budget_pool_id ?? null);
-            stmt.run(
+          for (const r of bundle.recurringRules as any[]) {
+            if (r.rule_type === 'AUTO_INVEST') continue;
+            insRule.run(
               r.id,
               r.title,
-              r.rule_type,
-              r.cron_cycle,
-              r.trigger_day,
-              r.currency ?? 'CNY',
-              formatCny(r.amount),
-              r.category_id ?? null,
-              safeRulePoolId,
-              r.auto_reserve_budget ? 1 : 0,
-              r.is_active ? 1 : 0
+              r.cron_cycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY',
+              Math.min(31, Math.max(1, Number(r.trigger_day ?? 1))),
+              formatCny(r.amount ?? 0),
+              sanitizePoolId(r.budget_pool_id),
+              r.is_active === false ? 0 : 1
             );
           }
         }
 
-        // 7. 还原应用级配置
-        if (
-          bundle.settings &&
-          typeof bundle.settings === 'object' &&
-          !Array.isArray(bundle.settings)
-        ) {
-          const stmt = this.db.prepare(`
-            INSERT INTO app_settings (key, value, updated_hlc, updated_at)
-            VALUES (?, ?, NULL, CURRENT_TIMESTAMP)
+        if (Array.isArray(bundle.monthlyBudgets)) {
+          const insMb = this.db.prepare(`
+            INSERT OR IGNORE INTO monthly_budgets (year_month, pool_id, base_allocation, note)
+            VALUES (?, ?, ?, ?)
           `);
-          for (const [k, v] of Object.entries(bundle.settings)) {
-            if (k.trim() === '') continue;
-            stmt.run(k, v == null ? '' : String(v));
+          for (const b of bundle.monthlyBudgets) {
+            const pid = sanitizePoolId(b.pool_id);
+            if (!pid) continue;
+            insMb.run(b.year_month, pid, formatCny(b.base_allocation ?? 0), b.note ?? null);
           }
         }
 
-        // 8. 还原交易全量快照（兼容 Flutter 压缩 oplog 后仅在 transactions 中保留的历史与墓碑）
+        if (bundle.settings && typeof bundle.settings === 'object') {
+          this.replaceSettings(bundle.settings);
+        }
+
         if (Array.isArray(bundle.transactions)) {
           for (const tx of bundle.transactions) {
             this.upsertTransactionAggregate(tx);
           }
         }
 
-        // 9. 增量重放全部操作变更日志（内层自动使用 SAVEPOINT；尊重更新的 HLC）
-        this.applyRemoteOpLogs(bundle.oplogs ?? []);
+        if (Array.isArray(bundle.oplogs) && bundle.oplogs.length > 0) {
+          this.applyRemoteOpLogs(bundle.oplogs);
+        }
       },
       { disableForeignKeys: true }
     );
-  }
-
-  /**
-   * 内部辅助：写入同步操作日志表
-   */
-  private recordOpLog(entry: SyncOpLogEntry): void {
-    this.db
-      .prepare(
-        `
-      INSERT OR REPLACE INTO sync_oplog (
-        hlc, node_id, entity_type, entity_id, op_type, payload_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
-    `
-      )
-      .run(
-        entry.hlc,
-        entry.node_id,
-        entry.entity_type,
-        entry.entity_id,
-        entry.op_type,
-        entry.payload_json,
-        entry.created_at
-      );
   }
 
   private hydrateTransactionAggregates(headers: any[]): TransactionAggregate[] {
     const itemStmt = this.db.prepare(
       'SELECT * FROM transaction_items WHERE header_id = ? ORDER BY item_index ASC, id ASC'
     );
-
     return headers.map((h) => {
       const rawItems = itemStmt.all(h.id) as any[];
       return {
         header: {
-          ...h,
+          id: h.id,
+          tx_date: h.tx_date,
+          tx_timestamp: h.tx_timestamp,
+          tx_type: h.tx_type,
           total_gross: formatCny(h.total_gross),
-          platform_discount: formatCny(h.platform_discount),
-          payment_discount: formatCny(h.payment_discount),
+          discount: formatCny(h.discount ?? 0),
           total_net: formatCny(h.total_net),
-          hold_amount_cny: formatCny(h.hold_amount_cny ?? 0),
-          original_amount:
-            h.original_amount != null ? formatCny(h.original_amount) : null,
-          fx_cashback_rate:
-            h.fx_cashback_rate != null && h.fx_cashback_rate !== ''
-              ? Number(h.fx_cashback_rate).toFixed(4)
-              : null,
-          exchange_rate: h.exchange_rate ? formatRate(h.exchange_rate) : '1.000000',
+          allocation_mode: h.allocation_mode,
+          raw_input_text: h.raw_input_text ?? null,
+          merchant_or_note: h.merchant_or_note ?? null,
+          recurring_rule_id:
+            h.recurring_rule_id != null ? Number(h.recurring_rule_id) : null,
           is_deleted: Boolean(h.is_deleted),
+          updated_hlc: h.updated_hlc ?? undefined,
+          created_at: h.created_at,
         },
         items: rawItems.map((it) => ({
-          ...it,
+          id: it.id,
+          header_id: it.header_id,
           item_index:
             typeof it.item_index === 'number' && Number.isFinite(it.item_index)
               ? it.item_index
               : 0,
-          category_id: it.category_id ?? null,
+          item_name: it.item_name,
           budget_pool_id: it.budget_pool_id ?? null,
+          project_tag_id: it.project_tag_id ?? null,
           item_gross: formatCny(it.item_gross),
-          allocated_discount: formatCny(it.allocated_discount),
+          allocated_discount: formatCny(it.allocated_discount ?? 0),
           item_net: formatCny(it.item_net),
           is_primary_item: Boolean(it.is_primary_item),
+          raw_formula_expr: it.raw_formula_expr ?? null,
         })),
       };
     });
   }
 
-  /**
-   * 查询全部交易聚合列表（默认包含已软删墓碑，供全量快照同步使用）
-   */
   public getAllTransactions(includeDeleted = true): TransactionAggregate[] {
     const headers = (
       includeDeleted
@@ -2144,9 +2320,6 @@ export class LedgerRepository {
     return this.hydrateTransactionAggregates(headers);
   }
 
-  /**
-   * 查询最近交易聚合列表（含子项明细）
-   */
   public getRecentTransactions(limit = 50): TransactionAggregate[] {
     const headers = this.db
       .prepare(
@@ -2156,60 +2329,39 @@ export class LedgerRepository {
     return this.hydrateTransactionAggregates(headers);
   }
 
-  /**
-   * 查询所有待清算万事达外币预授权交易 (PENDING_HOLD)
-   */
-  public getPendingFxTransactions(): TransactionAggregate[] {
-    return this.getRecentTransactions(200).filter(
-      (tx) => tx.header.settlement_status === 'PENDING_HOLD'
-    );
-  }
-
-  /**
-   * 查询所有分类、专项项目标签与周期性规则
-   */
   public getMetadata(): {
-    categories: Category[];
+    budgetPools: BudgetPool[];
     projectTags: ProjectTag[];
     recurringRules: RecurringRule[];
   } {
-    const categories = this.db
-      .prepare('SELECT * FROM categories ORDER BY sort_order ASC')
-      .all() as unknown as Category[];
+    const budgetPools = this.getBudgetPools();
     const projectTags = (
-      this.db
-        .prepare('SELECT * FROM projects_and_tags ORDER BY id ASC')
-        .all() as any[]
+      this.db.prepare('SELECT * FROM projects_and_tags ORDER BY id ASC').all() as any[]
     ).map((t) => ({
       ...t,
       target_budget: t.target_budget != null ? formatCny(t.target_budget) : null,
       is_active: Boolean(t.is_active),
     }));
     const recurringRules = (
-      this.db
-        .prepare('SELECT * FROM recurring_rules ORDER BY id ASC')
-        .all() as any[]
+      this.db.prepare('SELECT * FROM recurring_rules ORDER BY id ASC').all() as any[]
     ).map((r) => ({
-      ...r,
+      id: r.id,
+      title: r.title,
+      cron_cycle: r.cron_cycle as CronCycle,
+      trigger_day: Number(r.trigger_day),
       amount: formatCny(r.amount),
-      auto_reserve_budget: Boolean(r.auto_reserve_budget),
+      budget_pool_id: r.budget_pool_id ?? null,
       is_active: Boolean(r.is_active),
     }));
-    return { categories, projectTags, recurringRules };
+    return { budgetPools, projectTags, recurringRules };
   }
 
-  /**
-   * 查询同步冲突列表
-   */
   public getConflicts(): SyncConflict[] {
     return this.db
       .prepare('SELECT * FROM sync_conflicts ORDER BY created_at DESC')
       .all() as unknown as SyncConflict[];
   }
 
-  /**
-   * 解决同步冲突（保留胜出版本或采纳落败版本）
-   */
   public resolveConflict(
     conflictId: string,
     resolution: 'KEEP_WINNER' | 'USE_LOSER'
@@ -2237,811 +2389,19 @@ export class LedgerRepository {
               },
             ]);
           }
-        } catch {}
+        } catch {
+          // ignore
+        }
       }
 
       this.db
         .prepare("UPDATE sync_conflicts SET status = 'RESOLVED' WHERE id = ?")
         .run(conflictId);
 
-      return {
-        ...conflict,
-        status: 'RESOLVED',
-      };
+      return { ...conflict, status: 'RESOLVED' };
     });
   }
 
-  // ==========================================================================
-  // Stage 8: 全生命周期 CRUD 管理方法 (Repository 层)
-  // ==========================================================================
-
-  public recordManualTransaction(params: {
-    tx_type: 'EXPENSE' | 'INCOME';
-    tx_date?: string;
-    amount: string;
-    discount?: string;
-    category_id?: string;
-    budget_pool_id?: string;
-    project_tag_id?: string | null;
-    merchant_or_note: string;
-    currency?: string;
-    hold_amount_cny?: string;
-    fx_hold_ratio?: string;
-    fx_cashback_rate?: string;
-  }): TransactionAggregate {
-    const effectiveDate = params.tx_date ?? getLocalTodayDateStr();
-    const currency = params.currency ?? 'CNY';
-    const isFx = currency !== 'CNY';
-
-    let totalGross = formatCny(params.amount);
-    let paymentDiscount = formatCny(params.discount ?? '0.00');
-    const platformDiscount = '0.00';
-    let totalNet = formatCny(
-      Decimal.max(0, toDecimal(totalGross).minus(toDecimal(paymentDiscount)))
-    );
-    let items: Array<{
-      item_name: string;
-      category_id: string;
-      budget_pool_id: string;
-      project_tag_id: string | null;
-      item_gross: string;
-      allocated_discount: string;
-      item_net: string;
-      is_primary_item: boolean;
-      raw_formula_expr?: string | null;
-    }> = [];
-    const settlementStatus: 'PENDING_HOLD' | 'SETTLED' = isFx
-      ? 'PENDING_HOLD'
-      : 'SETTLED';
-    let holdAmountCny = '0.00';
-    let fxCashbackRateToStore: string | null = null;
-    let fxExchangeRate: string | null = null;
-
-    if (params.tx_type === 'EXPENSE') {
-      const catId = params.category_id ?? 'CAT_FOOD';
-      const cat = this.db
-        .prepare('SELECT * FROM categories WHERE id = ?')
-        .get(catId) as any;
-      const poolId = params.budget_pool_id ?? (cat?.default_pool_id ?? 'POOL_DAILY');
-
-      items = [
-        {
-          item_name: params.merchant_or_note,
-          category_id: catId,
-          budget_pool_id: poolId,
-          project_tag_id: params.project_tag_id ?? null,
-          item_gross: totalGross,
-          allocated_discount: paymentDiscount,
-          item_net: totalNet,
-          is_primary_item: true,
-          raw_formula_expr: null,
-        },
-      ];
-
-      if (isFx) {
-        const refRate = DEFAULT_FX_RATES[currency] ?? '7.200000';
-        const holdRatio =
-          params.fx_hold_ratio !== undefined && params.fx_hold_ratio !== ''
-            ? params.fx_hold_ratio
-            : '1.020';
-        const cashbackRate =
-          params.fx_cashback_rate !== undefined && params.fx_cashback_rate !== ''
-            ? params.fx_cashback_rate
-            : '0.0100';
-        fxCashbackRateToStore = Number(cashbackRate).toFixed(4);
-        holdAmountCny =
-          params.hold_amount_cny && Number(params.hold_amount_cny) > 0
-            ? formatCny(params.hold_amount_cny)
-            : formatCny(
-                roundCny(
-                  toDecimal(params.amount)
-                    .times(toDecimal(refRate))
-                    .times(toDecimal(holdRatio))
-                )
-              );
-        const fxRes = processMastercardFxLifecycle({
-          foreignAmount: params.amount,
-          holdAmountCny,
-          holdRatio,
-          cashbackRate,
-        });
-        totalGross = fxRes.total_gross;
-        paymentDiscount = fxRes.payment_discount;
-        totalNet = fxRes.total_net;
-        fxExchangeRate = fxRes.exchange_rate;
-        if (items.length > 0) {
-          items[0].item_gross = fxRes.total_gross;
-          items[0].allocated_discount = fxRes.payment_discount;
-          items[0].item_net = fxRes.total_net;
-        }
-      }
-    } else if (params.tx_type === 'INCOME') {
-      paymentDiscount = '0.00';
-      totalNet = totalGross;
-    }
-
-    return this.recordTransaction({
-      header: {
-        tx_date: effectiveDate,
-        tx_type: params.tx_type,
-        total_gross: totalGross,
-        platform_discount: platformDiscount,
-        payment_discount: paymentDiscount,
-        total_net: totalNet,
-        allocation_mode: 'SINGLE',
-        original_currency: currency,
-        original_amount: isFx ? formatCny(params.amount) : null,
-        exchange_rate: isFx ? (fxExchangeRate ?? '1.000000') : '1.000000',
-        settlement_status: settlementStatus,
-        hold_amount_cny: holdAmountCny,
-        fx_cashback_rate: fxCashbackRateToStore,
-        settled_at: settlementStatus === 'SETTLED' ? new Date().toISOString() : null,
-        raw_input_text: `手动录入：${params.merchant_or_note} ${params.amount}`,
-        merchant_or_note: params.merchant_or_note,
-      },
-      items: items.map((it) => ({
-        id: 0,
-        header_id: '',
-        ...it,
-        raw_formula_expr: it.raw_formula_expr ?? null,
-      })),
-    });
-  }
-
-  public updateTransaction(
-    txId: string,
-    patch: {
-      tx_date?: string;
-      total_gross?: string;
-      payment_discount?: string;
-      total_net?: string;
-      merchant_or_note?: string;
-      category_id?: string;
-      budget_pool_id?: string;
-      project_tag_id?: string | null;
-      item_updates?: Array<{
-        index?: number;
-        id?: number;
-        item_name?: string;
-        category_id?: string;
-        budget_pool_id?: string;
-        project_tag_id?: string | null;
-      }>;
-    }
-  ): TransactionAggregate {
-    const existing = this.getRecentTransactions(1000).find((t) => t.header.id === txId);
-    if (!existing) {
-      throw new Error(`Transaction "${txId}" not found`);
-    }
-
-    const h = existing.header;
-    const prevGross = h.total_gross;
-    const prevNet = h.total_net;
-
-    if (patch.tx_date !== undefined) h.tx_date = patch.tx_date;
-    if (patch.merchant_or_note !== undefined) h.merchant_or_note = patch.merchant_or_note;
-
-    if (patch.total_gross !== undefined) {
-      h.total_gross = formatCny(patch.total_gross);
-    }
-    if (patch.payment_discount !== undefined) {
-      h.payment_discount = formatCny(patch.payment_discount);
-    }
-    if (patch.total_net !== undefined) {
-      h.total_net = formatCny(patch.total_net);
-    } else if (patch.total_gross !== undefined || patch.payment_discount !== undefined) {
-      h.total_net = formatCny(
-        Decimal.max(0, toDecimal(h.total_gross).minus(toDecimal(h.payment_discount)))
-      );
-    }
-
-    const amountsChanged =
-      !equalsCny(prevGross, h.total_gross) ||
-      !equalsCny(prevNet, h.total_net);
-
-    const hlc = this.hlc.now();
-    h.updated_hlc = hlc;
-
-    return this.runInTransaction(() => {
-      this.db
-        .prepare(`
-          UPDATE transaction_headers SET
-            tx_date = ?, total_gross = ?,
-            payment_discount = ?, total_net = ?, merchant_or_note = ?, updated_hlc = ?
-          WHERE id = ?
-        `)
-        .run(
-          h.tx_date,
-          h.total_gross,
-          h.payment_discount,
-          h.total_net,
-          h.merchant_or_note,
-          hlc,
-          txId
-        );
-
-      if (existing.items.length === 1) {
-        const primary = existing.items[0];
-        const itemPatch = patch.item_updates?.find(
-          (u) =>
-            (u.index !== undefined && u.index === 0) ||
-            (u.id !== undefined && u.id !== 0 && u.id === primary.id)
-        );
-        if (itemPatch?.item_name !== undefined) {
-          primary.item_name = itemPatch.item_name;
-        } else if (patch.merchant_or_note !== undefined) {
-          primary.item_name = patch.merchant_or_note;
-        }
-        if (patch.total_gross !== undefined) primary.item_gross = h.total_gross;
-        if (patch.payment_discount !== undefined) primary.allocated_discount = h.payment_discount;
-        primary.item_net = h.total_net;
-        if (itemPatch?.category_id !== undefined) {
-          primary.category_id = itemPatch.category_id;
-        } else if (patch.category_id !== undefined) {
-          primary.category_id = patch.category_id;
-        }
-        if (itemPatch?.budget_pool_id !== undefined) {
-          primary.budget_pool_id = itemPatch.budget_pool_id;
-        } else if (patch.budget_pool_id !== undefined) {
-          primary.budget_pool_id = patch.budget_pool_id;
-        }
-        if (itemPatch?.project_tag_id !== undefined) {
-          primary.project_tag_id = itemPatch.project_tag_id;
-        } else if (patch.project_tag_id !== undefined) {
-          primary.project_tag_id = patch.project_tag_id;
-        }
-      } else if (existing.items.length > 1) {
-        existing.items.forEach((item, idx) => {
-          const itemPatch = patch.item_updates?.find(
-            (u) =>
-              (u.index !== undefined && u.index === idx) ||
-              (u.id !== undefined && u.id !== 0 && u.id === item.id)
-          );
-          if (itemPatch) {
-            if (itemPatch.item_name !== undefined) item.item_name = itemPatch.item_name;
-            if (itemPatch.category_id !== undefined) item.category_id = itemPatch.category_id;
-            if (itemPatch.budget_pool_id !== undefined) item.budget_pool_id = itemPatch.budget_pool_id;
-            if (itemPatch.project_tag_id !== undefined) item.project_tag_id = itemPatch.project_tag_id;
-          } else if (item.is_primary_item) {
-            if (patch.category_id !== undefined) item.category_id = patch.category_id;
-            if (patch.budget_pool_id !== undefined) item.budget_pool_id = patch.budget_pool_id;
-            if (patch.project_tag_id !== undefined) item.project_tag_id = patch.project_tag_id;
-          }
-        });
-
-        if (amountsChanged) {
-          const oldGrossDec = toDecimal(prevGross);
-          const newGrossDec = toDecimal(h.total_gross);
-          let scaledGrosses: Decimal[];
-          if (!equalsCny(prevGross, h.total_gross) && oldGrossDec.greaterThan(0)) {
-            scaledGrosses = existing.items.map((it) =>
-              roundCny(toDecimal(it.item_gross).div(oldGrossDec).times(newGrossDec))
-            );
-            const sumScaled = scaledGrosses.reduce((a, b) => a.plus(b), new Decimal(0));
-            const diff = newGrossDec.minus(sumScaled);
-            if (!diff.isZero() && scaledGrosses.length > 0) {
-              scaledGrosses[0] = roundCny(scaledGrosses[0].plus(diff));
-            }
-          } else {
-            scaledGrosses = existing.items.map((it) => toDecimal(it.item_gross));
-          }
-
-          const splitInputs: SplitItemInput[] = existing.items.map((it, idx) => ({
-            name: it.item_name,
-            gross: formatCny(scaledGrosses[idx]),
-            category_id: it.category_id ?? '',
-            budget_pool_id: it.budget_pool_id ?? undefined,
-            project_tag_id: it.project_tag_id ?? null,
-            is_primary: it.is_primary_item,
-            raw_formula_expr: it.raw_formula_expr ?? undefined,
-          }));
-          const mode: AllocationMode =
-            h.allocation_mode === 'MANUAL' ? 'PROPORTIONAL' : h.allocation_mode;
-          const allocated = allocateSplitDiscounts(splitInputs, h.total_net, mode);
-          existing.items.forEach((it, idx) => {
-            const res = allocated[idx];
-            if (res) {
-              it.item_gross = res.gross;
-              it.allocated_discount = res.allocated_discount;
-              it.item_net = res.net;
-            }
-          });
-        }
-      }
-
-      if (existing.items.length > 0) {
-        const updateItemStmt = this.db.prepare(`
-          UPDATE transaction_items SET
-            item_name = ?, item_gross = ?, allocated_discount = ?, item_net = ?,
-            category_id = ?, budget_pool_id = ?, project_tag_id = ?
-          WHERE id = ?
-        `);
-        for (const item of existing.items) {
-          updateItemStmt.run(
-            item.item_name,
-            item.item_gross,
-            item.allocated_discount,
-            item.item_net,
-            item.category_id,
-            item.budget_pool_id,
-            item.project_tag_id ?? null,
-            item.id
-          );
-        }
-      }
-
-      this.recordOpLog({
-        hlc,
-        node_id: this.nodeId,
-        entity_type: 'TRANSACTION',
-        entity_id: txId,
-        op_type: 'UPSERT',
-        payload_json: JSON.stringify(existing),
-        created_at: new Date().toISOString(),
-      });
-
-      return existing;
-    });
-  }
-
-  public deleteTransaction(txId: string): TransactionAggregate {
-    return this.runInTransaction(() => {
-      const existing = this.getRecentTransactions(1000).find((t) => t.header.id === txId);
-      if (!existing) {
-        throw new Error(`Transaction "${txId}" not found`);
-      }
-
-      const hlc = this.hlc.now();
-      existing.header.is_deleted = true;
-      existing.header.updated_hlc = hlc;
-
-      this.db
-        .prepare('UPDATE transaction_headers SET is_deleted = 1, updated_hlc = ? WHERE id = ?')
-        .run(hlc, txId);
-
-      this.recordOpLog({
-        hlc,
-        node_id: this.nodeId,
-        entity_type: 'TRANSACTION',
-        entity_id: txId,
-        op_type: 'UPSERT',
-        payload_json: JSON.stringify(existing),
-        created_at: new Date().toISOString(),
-      });
-
-      return existing;
-    });
-  }
-
-  public upsertBudgetPool(
-    pool: Partial<BudgetPool> & { name: string; base_allocation?: string }
-  ): BudgetPool {
-    const id = pool.id || `POOL_CUSTOM_${Date.now()}`;
-    const existing = this.db.prepare('SELECT * FROM budget_pools WHERE id = ?').get(id) as any;
-
-    if (existing) {
-      this.db
-        .prepare(`
-          UPDATE budget_pools SET
-            name = ?, pool_type = ?, is_monthly_budget = ?, rollover_strategy = ?, description = ?, sort_order = ?
-          WHERE id = ?
-        `)
-        .run(
-          pool.name,
-          pool.pool_type ?? existing.pool_type,
-          pool.is_monthly_budget !== undefined ? (pool.is_monthly_budget ? 1 : 0) : existing.is_monthly_budget,
-          pool.rollover_strategy ?? existing.rollover_strategy,
-          pool.description !== undefined ? pool.description : existing.description,
-          pool.sort_order ?? existing.sort_order,
-          id
-        );
-    } else {
-      this.db
-        .prepare(`
-          INSERT INTO budget_pools (id, name, pool_type, is_monthly_budget, rollover_strategy, description, sort_order)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          id,
-          pool.name,
-          pool.pool_type ?? 'FLEX',
-          pool.is_monthly_budget !== false ? 1 : 0,
-          pool.rollover_strategy ?? 'ACCUMULATE',
-          pool.description ?? null,
-          pool.sort_order ?? 100
-        );
-    }
-
-    if ((pool.is_monthly_budget !== false) && pool.base_allocation !== undefined) {
-      this.upsertMonthlyBudget({
-        year_month: '2026-11',
-        pool_id: id,
-        base_allocation: pool.base_allocation,
-      });
-    }
-
-    const saved = this.db.prepare('SELECT * FROM budget_pools WHERE id = ?').get(id) as any;
-
-    this.recordOpLog({
-      hlc: this.hlc.now(),
-      node_id: this.nodeId,
-      entity_type: 'BUDGET_POOL',
-      entity_id: id,
-      op_type: 'UPSERT',
-      payload_json: JSON.stringify(saved),
-      created_at: new Date().toISOString(),
-    });
-
-    return {
-      ...saved,
-      is_monthly_budget: Boolean(saved.is_monthly_budget),
-    } as BudgetPool;
-  }
-
-  public deleteBudgetPool(poolId: string): void {
-    const inCategories = this.db
-      .prepare('SELECT COUNT(*) as count FROM categories WHERE default_pool_id = ?')
-      .get(poolId) as any;
-    const inItems = this.db
-      .prepare('SELECT COUNT(*) as count FROM transaction_items ti JOIN transaction_headers th ON ti.header_id = th.id WHERE th.is_deleted = 0 AND ti.budget_pool_id = ?')
-      .get(poolId) as any;
-
-    if (inCategories?.count > 0 || inItems?.count > 0) {
-      throw new Error('预算池正在被分类或交易使用，无法直接删除！请先重新分配相关分类或交易。');
-    }
-
-    this.db.prepare('DELETE FROM monthly_budgets WHERE pool_id = ?').run(poolId);
-    this.db.prepare('DELETE FROM budget_pools WHERE id = ?').run(poolId);
-
-    this.recordOpLog({
-      hlc: this.hlc.now(),
-      node_id: this.nodeId,
-      entity_type: 'BUDGET_POOL',
-      entity_id: poolId,
-      op_type: 'DELETE',
-      payload_json: JSON.stringify({ id: poolId }),
-      created_at: new Date().toISOString(),
-    });
-  }
-
-  public upsertMonthlyBudget(params: {
-    year_month: string;
-    pool_id: string;
-    base_allocation: string;
-    rollover_from_prev?: string;
-    note?: string | null;
-  }): MonthlyBudget {
-    const existing = this.db
-      .prepare('SELECT * FROM monthly_budgets WHERE year_month = ? AND pool_id = ?')
-      .get(params.year_month, params.pool_id) as any;
-
-    if (existing) {
-      this.db
-        .prepare(`
-          UPDATE monthly_budgets SET
-            base_allocation = ?,
-            rollover_from_prev = ?,
-            note = ?
-          WHERE year_month = ? AND pool_id = ?
-        `)
-        .run(
-          formatCny(params.base_allocation),
-          params.rollover_from_prev !== undefined ? formatCny(params.rollover_from_prev) : existing.rollover_from_prev,
-          params.note !== undefined ? params.note : existing.note,
-          params.year_month,
-          params.pool_id
-        );
-    } else {
-      this.db
-        .prepare(`
-          INSERT INTO monthly_budgets (year_month, pool_id, base_allocation, rollover_from_prev, reserved_fixed, swept_to_fund, note)
-          VALUES (?, ?, ?, ?, '0.00', '0.00', ?)
-        `)
-        .run(
-          params.year_month,
-          params.pool_id,
-          formatCny(params.base_allocation),
-          formatCny(params.rollover_from_prev ?? '0.00'),
-          params.note ?? null
-        );
-    }
-
-    const saved = this.db
-      .prepare('SELECT * FROM monthly_budgets WHERE year_month = ? AND pool_id = ?')
-      .get(params.year_month, params.pool_id) as any;
-
-    this.recordOpLog({
-      hlc: this.hlc.now(),
-      node_id: this.nodeId,
-      entity_type: 'MONTHLY_BUDGET',
-      entity_id: `${params.year_month}:${params.pool_id}`,
-      op_type: 'UPSERT',
-      payload_json: JSON.stringify(saved),
-      created_at: new Date().toISOString(),
-    });
-
-    return saved as MonthlyBudget;
-  }
-
-  public upsertCategory(
-    cat: Partial<Category> & { name: string; default_pool_id: string; icon?: string }
-  ): Category {
-    const id = cat.id || `CAT_CUSTOM_${Date.now()}`;
-    const existing = this.db.prepare('SELECT * FROM categories WHERE id = ?').get(id) as any;
-
-    if (existing) {
-      this.db
-        .prepare(`
-          UPDATE categories SET
-            name = ?, default_pool_id = ?, parent_id = ?, icon_name = ?, keywords = ?, sort_order = ?
-          WHERE id = ?
-        `)
-        .run(
-          cat.name,
-          cat.default_pool_id,
-          cat.parent_id !== undefined ? cat.parent_id : existing.parent_id,
-          cat.icon_name ?? cat.icon ?? existing.icon_name,
-          cat.keywords !== undefined ? cat.keywords : existing.keywords,
-          cat.sort_order ?? existing.sort_order,
-          id
-        );
-    } else {
-      this.db
-        .prepare(`
-          INSERT INTO categories (id, name, default_pool_id, parent_id, icon_name, keywords, sort_order)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          id,
-          cat.name,
-          cat.default_pool_id,
-          cat.parent_id ?? null,
-          cat.icon_name ?? cat.icon ?? 'tag',
-          cat.keywords ?? null,
-          cat.sort_order ?? 100
-        );
-    }
-
-    const saved = this.db.prepare('SELECT * FROM categories WHERE id = ?').get(id) as any;
-
-    this.recordOpLog({
-      hlc: this.hlc.now(),
-      node_id: this.nodeId,
-      entity_type: 'CATEGORY',
-      entity_id: id,
-      op_type: 'UPSERT',
-      payload_json: JSON.stringify(saved),
-      created_at: new Date().toISOString(),
-    });
-
-    return saved as Category;
-  }
-
-  public deleteCategory(categoryId: string): void {
-    const inUse = this.db
-      .prepare('SELECT COUNT(*) as count FROM transaction_items ti JOIN transaction_headers th ON ti.header_id = th.id WHERE th.is_deleted = 0 AND ti.category_id = ?')
-      .get(categoryId) as any;
-
-    if (inUse?.count > 0) {
-      throw new Error('分类已被交易流水引用，无法直接删除！');
-    }
-
-    this.db.prepare('DELETE FROM categories WHERE id = ?').run(categoryId);
-
-    this.recordOpLog({
-      hlc: this.hlc.now(),
-      node_id: this.nodeId,
-      entity_type: 'CATEGORY',
-      entity_id: categoryId,
-      op_type: 'DELETE',
-      payload_json: JSON.stringify({ id: categoryId }),
-      created_at: new Date().toISOString(),
-    });
-  }
-
-  public upsertProjectTag(tag: Partial<ProjectTag> & { name: string }): ProjectTag {
-    const id = tag.id || `TAG_CUSTOM_${Date.now()}`;
-    const existing = this.db.prepare('SELECT * FROM projects_and_tags WHERE id = ? OR name = ?').get(id, tag.name) as any;
-
-    if (existing) {
-      this.db
-        .prepare(`
-          UPDATE projects_and_tags SET
-            name = ?, tag_type = ?, target_budget = ?, start_date = ?, end_date = ?, is_active = ?
-          WHERE id = ?
-        `)
-        .run(
-          tag.name,
-          tag.tag_type ?? existing.tag_type,
-          tag.target_budget !== undefined
-            ? (tag.target_budget ? formatCny(tag.target_budget) : null)
-            : existing.target_budget,
-          tag.start_date !== undefined ? tag.start_date : existing.start_date,
-          tag.end_date !== undefined ? tag.end_date : existing.end_date,
-          tag.is_active !== undefined ? (tag.is_active ? 1 : 0) : existing.is_active,
-          existing.id
-        );
-    } else {
-      this.db
-        .prepare(`
-          INSERT INTO projects_and_tags (id, name, tag_type, target_budget, start_date, end_date, is_active)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          id,
-          tag.name,
-          tag.tag_type ?? 'PROJECT',
-          tag.target_budget ? formatCny(tag.target_budget) : null,
-          tag.start_date ?? null,
-          tag.end_date ?? null,
-          tag.is_active !== false ? 1 : 0
-        );
-    }
-
-    const saved = this.db.prepare('SELECT * FROM projects_and_tags WHERE id = ? OR name = ?').get(id, tag.name) as any;
-
-    this.recordOpLog({
-      hlc: this.hlc.now(),
-      node_id: this.nodeId,
-      entity_type: 'PROJECT_TAG',
-      entity_id: saved.id,
-      op_type: 'UPSERT',
-      payload_json: JSON.stringify(saved),
-      created_at: new Date().toISOString(),
-    });
-
-    return {
-      ...saved,
-      is_active: Boolean(saved.is_active),
-    } as ProjectTag;
-  }
-
-  public deleteProjectTag(tagId: string): void {
-    const inUse = this.db
-      .prepare('SELECT COUNT(*) as count FROM transaction_items ti JOIN transaction_headers th ON ti.header_id = th.id WHERE th.is_deleted = 0 AND ti.project_tag_id = ?')
-      .get(tagId) as any;
-
-    if (inUse?.count > 0) {
-      throw new Error('专项标签/心愿已被交易流水引用，无法直接删除！');
-    }
-
-    this.db.prepare('DELETE FROM projects_and_tags WHERE id = ?').run(tagId);
-
-    this.recordOpLog({
-      hlc: this.hlc.now(),
-      node_id: this.nodeId,
-      entity_type: 'PROJECT_TAG',
-      entity_id: tagId,
-      op_type: 'DELETE',
-      payload_json: JSON.stringify({ id: tagId }),
-      created_at: new Date().toISOString(),
-    });
-  }
-
-  public upsertRecurringRule(
-    rule: Partial<RecurringRule> & { title: string; amount: string }
-  ): RecurringRule {
-    const existing = rule.id != null
-      ? (this.db.prepare('SELECT * FROM recurring_rules WHERE id = ?').get(rule.id) as any)
-      : null;
-
-    if (existing && rule.id != null) {
-      const ruleId = rule.id;
-      this.db
-        .prepare(`
-          UPDATE recurring_rules SET
-            title = ?, rule_type = ?, cron_cycle = ?, trigger_day = ?, currency = ?, amount = ?,
-            category_id = ?, budget_pool_id = ?,
-            auto_reserve_budget = ?, is_active = ?
-          WHERE id = ?
-        `)
-        .run(
-          rule.title,
-          rule.rule_type ?? existing.rule_type,
-          rule.cron_cycle ?? existing.cron_cycle,
-          rule.trigger_day ?? existing.trigger_day,
-          rule.currency ?? existing.currency,
-          formatCny(rule.amount),
-          rule.category_id !== undefined ? rule.category_id : existing.category_id,
-          rule.budget_pool_id !== undefined ? rule.budget_pool_id : existing.budget_pool_id,
-          rule.auto_reserve_budget !== undefined ? (rule.auto_reserve_budget ? 1 : 0) : existing.auto_reserve_budget,
-          rule.is_active !== undefined ? (rule.is_active ? 1 : 0) : existing.is_active,
-          ruleId
-        );
-      const updated = this.db.prepare('SELECT * FROM recurring_rules WHERE id = ?').get(ruleId) as any;
-      this.recordOpLog({
-        hlc: this.hlc.now(),
-        node_id: this.nodeId,
-        entity_type: 'RECURRING_RULE',
-        entity_id: String(ruleId),
-        op_type: 'UPSERT',
-        payload_json: JSON.stringify(updated),
-        created_at: new Date().toISOString(),
-      });
-      return { ...updated, auto_reserve_budget: Boolean(updated.auto_reserve_budget), is_active: Boolean(updated.is_active) };
-    } else {
-      const info = this.db
-        .prepare(`
-          INSERT INTO recurring_rules (
-            title, rule_type, cron_cycle, trigger_day, currency, amount,
-            category_id, budget_pool_id,
-            auto_reserve_budget, is_active
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          rule.title,
-          rule.rule_type ?? 'FIXED_EXPENSE',
-          rule.cron_cycle ?? 'MONTHLY',
-          rule.trigger_day ?? 1,
-          rule.currency ?? 'CNY',
-          formatCny(rule.amount),
-          rule.category_id ?? null,
-          rule.budget_pool_id ?? null,
-          rule.auto_reserve_budget !== false ? 1 : 0,
-          rule.is_active !== false ? 1 : 0
-        );
-      const inserted = this.db.prepare('SELECT * FROM recurring_rules WHERE id = ?').get(info.lastInsertRowid) as any;
-      this.recordOpLog({
-        hlc: this.hlc.now(),
-        node_id: this.nodeId,
-        entity_type: 'RECURRING_RULE',
-        entity_id: String(inserted.id),
-        op_type: 'UPSERT',
-        payload_json: JSON.stringify(inserted),
-        created_at: new Date().toISOString(),
-      });
-      return { ...inserted, auto_reserve_budget: Boolean(inserted.auto_reserve_budget), is_active: Boolean(inserted.is_active) };
-    }
-  }
-
-  public deleteRecurringRule(id: number): void {
-    this.db.prepare('DELETE FROM recurring_rules WHERE id = ?').run(id);
-    this.recordOpLog({
-      hlc: this.hlc.now(),
-      node_id: this.nodeId,
-      entity_type: 'RECURRING_RULE',
-      entity_id: String(id),
-      op_type: 'DELETE',
-      payload_json: JSON.stringify({ id }),
-      created_at: new Date().toISOString(),
-    });
-  }
-
-  public executeRecurringRule(
-    id: number,
-    txDate?: string
-  ): TransactionAggregate {
-    const rule = this.db.prepare('SELECT * FROM recurring_rules WHERE id = ?').get(id) as any;
-    if (!rule) {
-      throw new Error(`Recurring rule "${id}" not found`);
-    }
-
-    if (rule.rule_type === 'FX_SUBSCRIPTION') {
-      return this.recordManualTransaction({
-        tx_type: 'EXPENSE',
-        tx_date: txDate,
-        amount: formatCny(rule.amount),
-        category_id: rule.category_id ?? 'CAT_DIGITAL_SUB',
-        budget_pool_id: rule.budget_pool_id ?? 'POOL_FLEX',
-        merchant_or_note: rule.title,
-        currency: rule.currency,
-      });
-    }
-
-    return this.recordManualTransaction({
-      tx_type: 'EXPENSE',
-      tx_date: txDate,
-      amount: formatCny(rule.amount),
-      category_id: rule.category_id ?? 'CAT_TELECOM',
-      budget_pool_id: rule.budget_pool_id ?? 'POOL_FIXED',
-      merchant_or_note: rule.title,
-      currency: rule.currency,
-    });
-  }
-
-  /**
-   * 关闭底层数据库连接
-   */
   public close(): void {
     this.db.close();
   }

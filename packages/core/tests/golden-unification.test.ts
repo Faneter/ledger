@@ -9,13 +9,11 @@ import {
   evaluateMathFormula,
   parseQuickInputDsl,
   allocateSplitDiscounts,
-  processMastercardFxLifecycle,
   mergeOpLogEntries,
   toDecimal,
   type AllocationMode,
 } from '../src/index.js';
 import { LedgerRepository } from '../../db/src/ledger-repository.js';
-import { LocalLedgerEngine } from '../../../apps/client/src/sync/local-replica.js';
 
 const goldenPath = path.resolve(
   import.meta.dirname,
@@ -24,61 +22,13 @@ const goldenPath = path.resolve(
 const golden = JSON.parse(fs.readFileSync(goldenPath, 'utf8')) as {
   meta: {
     seed_budget_pools: any[];
-    seed_categories: any[];
     seed_project_tags: any[];
   };
   suites: Record<string, any[]>;
 };
 
-function assertTxHeaderAndItems(
-  actual: any,
-  expected: any,
-  txRefToId: Record<string, string>
-) {
-  for (const [k, v] of Object.entries(expected.header)) {
-    if (k === 'tx_ref') {
-      const ref = v as string;
-      if (txRefToId[ref]) {
-        expect(actual.header.id).toBe(txRefToId[ref]);
-      }
-      continue;
-    }
-    expect(v === null ? (actual.header[k] ?? null) : actual.header[k], `header.${k}`).toEqual(v);
-  }
-  expect(actual.items.length).toBe(expected.items.length);
-  expected.items.forEach((ei: any, idx: number) => {
-    const ai = actual.items[idx];
-    for (const [k, v] of Object.entries(ei)) {
-      if (k === 'item_index') {
-        expect(ai[k] ?? idx, `items[${idx}].${k}`).toEqual(v);
-      } else {
-        expect(v === null ? (ai[k] ?? null) : ai[k], `items[${idx}].${k}`).toEqual(v);
-      }
-    }
-  });
-}
-
-function assertPoolsMatch(actualPools: any[], expectedPools: any[]) {
-  expect(actualPools.length).toBe(expectedPools.length);
-  for (const ep of expectedPools) {
-    const ap = actualPools.find((p) => p.pool_id === ep.pool_id);
-    expect(ap, `pool ${ep.pool_id}`).toBeDefined();
-    for (const [k, v] of Object.entries(ep)) {
-      expect(ap[k], `${ep.pool_id}.${k}`).toEqual(v);
-    }
-  }
-}
-
-function assertDashboardMatch(actual: any, expected: any) {
-  assertPoolsMatch(actual.pools, expected.pools);
-  expect(actual.dailyPoolRemainingPerDay).toBe(expected.dailyPoolRemainingPerDay);
-  expect(actual.totalMonthlyBudget).toBe(expected.totalMonthlyBudget);
-  expect(actual.totalMonthlySpent).toBe(expected.totalMonthlySpent);
-  expect(actual.totalMonthlySaved).toBe(expected.totalMonthlySaved);
-}
-
-describe('Golden Unification: Rust WASM (@ledger/core) + Server (LedgerRepository) + Web (LocalLedgerEngine)', () => {
-  it('matches all 6 pure golden suites in @ledger/core (Rust WASM)', () => {
+describe('Golden Unification (v2): Rust WASM (@ledger/core) + Server (LedgerRepository)', () => {
+  it('matches all pure golden suites in @ledger/core (Rust WASM)', () => {
     const { meta, suites } = golden;
 
     for (const c of suites.money_rounding_and_helpers) {
@@ -101,11 +51,9 @@ describe('Golden Unification: Rust WASM (@ledger/core) + Server (LedgerRepositor
 
     for (const c of suites.dsl_parser) {
       const got = parseQuickInputDsl(c.input.rawText, {
-        categories: meta.seed_categories,
         projectTags: meta.seed_project_tags,
         budgetPools: meta.seed_budget_pools,
         txDate: c.input.txDate,
-        fxConfig: c.input.fxConfig ?? undefined,
       });
       for (const [k, v] of Object.entries(c.expected)) {
         if (k === 'items') {
@@ -131,221 +79,90 @@ describe('Golden Unification: Rust WASM (@ledger/core) + Server (LedgerRepositor
         expect(got[idx]).toMatchObject(ei);
       });
     }
-
-    for (const c of suites.mastercard_fx_lifecycle) {
-      const got = processMastercardFxLifecycle(c.input);
-      expect(got).toEqual(c.expected);
-    }
   });
 
-  const scenarios = golden.suites.end_to_end_ledger_scenarios;
-  const getScenario = (id: string) =>
-    scenarios.find((s) => s.id === id)!;
+  it('persists DSL split orders with single discount and enforces conservation', () => {
+    const repo = new LedgerRepository(':memory:', 'server-v2');
+    const tx = repo.recordFromDsl(
+      '牛奶 28 #饮食 + 晾衣架 12 #日用 + 排针 15 #电子 = 50',
+      '2026-11-15'
+    );
+    expect(tx.header.total_gross).toBe('55.00');
+    expect(tx.header.discount).toBe('5.00');
+    expect(tx.header.total_net).toBe('50.00');
+    expect(tx.items.map((i) => i.item_net)).toEqual(['25.45', '10.91', '13.64']);
 
-  it('Scenario A: Server & Web match golden phase 1 & phase 2 identically', () => {
-    const sa = getScenario('scenario_a_routine_expense_income_and_daily_summary');
-    const evalDate = sa.evaluation_date as string;
+    const updated = repo.updateTransaction(tx.header.id, {
+      discount: '10.00',
+    });
+    expect(updated.header.total_net).toBe('45.00');
+    expect(updated.items.reduce((s, i) => s + Number(i.item_net), 0).toFixed(2)).toBe('45.00');
 
-    const runPhase1 = (engine: LedgerRepository | LocalLedgerEngine) => {
-      for (const act of sa.actions_phase_1_normal) {
-        if (act.type === 'recordFromDsl') {
-          engine.recordFromDsl(act.rawText, act.txDate);
-        } else {
-          engine.recordManualTransaction(act.params);
-        }
-      }
-      const dash =
-        engine instanceof LocalLedgerEngine
-          ? engine.getMonthlyBudgetDashboard('2026-11', evalDate)
-          : engine.getMonthlyBudgetStatus('2026-11', evalDate);
-      assertDashboardMatch(dash, sa.expected_phase_1_normal.monthly_budget_status);
-
-      if (engine instanceof LocalLedgerEngine) {
-        expect(engine.getDailyBudgetSummary('2026-11', evalDate)).toEqual(
-          sa.expected_phase_1_normal.client_daily_budget_summary
-        );
-      }
-    };
-
-    runPhase1(new LedgerRepository(':memory:', 'server-a1'));
-    const web1 = new LocalLedgerEngine('web-a1');
-    web1.resetToSeed();
-    runPhase1(web1);
-
-    const runPhase2 = (engine: LedgerRepository | LocalLedgerEngine) => {
-      const txs = sa.actions_phase_2_with_overspend.map((act: any) =>
-        act.type === 'recordFromDsl'
-          ? engine.recordFromDsl(act.rawText, act.txDate)
-          : engine.recordManualTransaction(act.params)
-      );
-      const refs = {
-        TX_1: txs[0].header.id,
-        TX_2: txs[1].header.id,
-        TX_3: txs[2].header.id,
-      };
-      sa.expected_phase_2_with_overspend.transactions.forEach((et: any, i: number) => {
-        assertTxHeaderAndItems(txs[i], et, refs);
-      });
-      const dash =
-        engine instanceof LocalLedgerEngine
-          ? engine.getMonthlyBudgetDashboard('2026-11', evalDate)
-          : engine.getMonthlyBudgetStatus('2026-11', evalDate);
-      assertDashboardMatch(dash, sa.expected_phase_2_with_overspend.monthly_budget_status);
-      if (engine instanceof LocalLedgerEngine) {
-        expect(engine.getDailyBudgetSummary('2026-11', evalDate)).toEqual(
-          sa.expected_phase_2_with_overspend.client_daily_budget_summary
-        );
-      }
-    };
-
-    runPhase2(new LedgerRepository(':memory:', 'server-a2'));
-    const web2 = new LocalLedgerEngine('web-a2');
-    web2.resetToSeed();
-    runPhase2(web2);
+    expect(() =>
+      repo.recordTransaction({
+        header: {
+          tx_date: '2026-11-15',
+          tx_type: 'EXPENSE',
+          total_gross: '50.00',
+          discount: '10.00',
+          total_net: '45.00',
+          allocation_mode: 'SINGLE',
+          raw_input_text: null,
+          merchant_or_note: 'bad',
+        },
+        items: [],
+      })
+    ).toThrow(/Header conservation violation/);
   });
 
-  it('Scenario B: cross-pool split + tail diff + item edit matches on Server & Web', () => {
-    const sb = getScenario('scenario_b_cross_pool_split_tail_diff_and_item_edit');
+  it('computes dynamic month-chain rollover across months and reacts to backdated edits', () => {
+    const repo = new LedgerRepository(':memory:', 'server-roll');
+    repo.upsertBudgetPool({ id: 'POOL_DAILY', name: '日常', pool_type: 'DAILY', rollover_strategy: 'ACCUMULATE' });
+    repo.upsertBudgetPool({ id: 'POOL_FLEX', name: '弹性', pool_type: 'FLEX', rollover_strategy: 'RESET' });
 
-    const runB = (engine: LedgerRepository | LocalLedgerEngine) => {
-      const tx1 = engine.recordFromDsl(sb.actions[0].rawText, sb.actions[0].txDate);
-      const refs = { TX_1: tx1.header.id };
-      assertTxHeaderAndItems(tx1, sb.expected.after_step_1_tx, refs);
-      const d1 =
-        engine instanceof LocalLedgerEngine
-          ? engine.getMonthlyBudgetDashboard('2026-11', '2026-11-15')
-          : engine.getMonthlyBudgetStatus('2026-11', '2026-11-15');
-      assertDashboardMatch(d1, sb.expected.after_step_1_budget_status);
+    repo.upsertMonthlyBudget({ year_month: '2026-11', pool_id: 'POOL_DAILY', base_allocation: '600.00' });
+    repo.upsertMonthlyBudget({ year_month: '2026-11', pool_id: 'POOL_FLEX', base_allocation: '400.00' });
+    repo.upsertMonthlyBudget({ year_month: '2026-11', pool_id: 'POOL_FIXED', base_allocation: '200.00' });
+    repo.upsertMonthlyBudget({ year_month: '2026-11', pool_id: 'POOL_EMERGENCY', base_allocation: '100.00' });
 
-      const tx1Up = engine.updateTransaction(tx1.header.id, sb.actions[1].patch);
-      assertTxHeaderAndItems(tx1Up, sb.expected.after_step_2_tx, refs);
-      const d2 =
-        engine instanceof LocalLedgerEngine
-          ? engine.getMonthlyBudgetDashboard('2026-11', '2026-11-15')
-          : engine.getMonthlyBudgetStatus('2026-11', '2026-11-15');
-      assertDashboardMatch(d2, sb.expected.after_step_2_budget_status);
-    };
+    const tx = repo.recordFromDsl('食堂午餐 100 #日常', '2026-11-10');
+    repo.recordFromDsl('耳机 150 #弹性', '2026-11-12');
 
-    runB(new LedgerRepository(':memory:', 'server-b'));
-    const web = new LocalLedgerEngine('web-b');
-    web.resetToSeed();
-    runB(web);
+    // 2026-12 inherits base allocations automatically; DAILY rolls over 500, FLEX resets to 0
+    const dec1 = repo.getMonthlyBudgetStatus('2026-12', '2026-12-15');
+    expect(dec1.pools.find((p) => p.pool_id === 'POOL_DAILY')?.rollover_from_prev).toBe('500.00');
+    expect(dec1.pools.find((p) => p.pool_id === 'POOL_FLEX')?.rollover_from_prev).toBe('0.00');
+
+    // Backdated edit in 2026-11 immediately updates 2026-12 & 2027-01 dynamically
+    repo.updateTransaction(tx.header.id, { total_gross: '200.00', discount: '0.00' });
+    const dec2 = repo.getMonthlyBudgetStatus('2026-12', '2026-12-15');
+    expect(dec2.pools.find((p) => p.pool_id === 'POOL_DAILY')?.rollover_from_prev).toBe('400.00');
+    const jan = repo.getMonthlyBudgetStatus('2027-01', '2027-01-10');
+    expect(jan.pools.find((p) => p.pool_id === 'POOL_DAILY')?.rollover_from_prev).toBe('1000.00');
+
+    // Project tag exemption: does not deduct monthly pool
+    repo.upsertProjectTag({ id: 'TAG_PROJ', name: '专项测试', tag_type: 'PROJECT', target_budget: '1000.00', start_date: '2026-12-1', end_date: '2027-1-5' });
+    const projTag = repo.getMetadata().projectTags.find((t) => t.id === 'TAG_PROJ')!;
+    expect(projTag.start_date).toBe('2026-12-01');
+    expect(projTag.end_date).toBe('2027-01-05');
+
+    repo.recordManualTransaction({
+      tx_type: 'EXPENSE',
+      tx_date: '2026-12-20',
+      amount: '300.00',
+      budget_pool_id: 'POOL_FLEX',
+      project_tag_id: 'TAG_PROJ',
+      merchant_or_note: '专项大件',
+    });
+    const dec3 = repo.getMonthlyBudgetStatus('2026-12', '2026-12-25');
+    expect(dec3.pools.find((p) => p.pool_id === 'POOL_FLEX')?.spent_net).toBe('0.00');
   });
 
-  it('Scenario D: Mastercard FX pre-auth & settlement (1% vs 0% cashback) matches on Server & Web', () => {
-    const sd = getScenario('scenario_d_mastercard_fx_hold_and_settlement');
-
-    const runD = (engine: LedgerRepository | LocalLedgerEngine) => {
-      const tx1 = engine.recordFromDsl(sd.actions[0].rawText, sd.actions[0].txDate);
-      const refs: Record<string, string> = { TX_1: tx1.header.id };
-      assertTxHeaderAndItems(tx1, sd.expected.step_1_hold_tx, refs);
-
-      const tx2 = engine.recordManualTransaction(sd.actions[1].params);
-      refs.TX_2 = tx2.header.id;
-      assertTxHeaderAndItems(tx2, sd.expected.step_2_hold_tx_zero_cb, refs);
-
-      const dHold =
-        engine instanceof LocalLedgerEngine
-          ? engine.getMonthlyBudgetDashboard('2026-11', '2026-11-15')
-          : engine.getMonthlyBudgetStatus('2026-11', '2026-11-15');
-      assertDashboardMatch(dHold, sd.expected.after_hold_budget_status);
-
-      const tx1S = engine.settleMastercardTransaction(
-        refs.TX_1,
-        sd.actions[2].settledAmountCny
-      );
-      assertTxHeaderAndItems(tx1S, sd.expected.step_3_settled_tx_1pct, refs);
-
-      const tx2S = engine.settleMastercardTransaction(
-        refs.TX_2,
-        sd.actions[3].settledAmountCny
-      );
-      assertTxHeaderAndItems(tx2S, sd.expected.step_4_settled_tx_0pct, refs);
-
-      const dSettle =
-        engine instanceof LocalLedgerEngine
-          ? engine.getMonthlyBudgetDashboard('2026-11', '2026-11-15')
-          : engine.getMonthlyBudgetStatus('2026-11', '2026-11-15');
-      assertDashboardMatch(dSettle, sd.expected.after_settle_budget_status);
-    };
-
-    runD(new LedgerRepository(':memory:', 'server-d'));
-    const web = new LocalLedgerEngine('web-d');
-    web.resetToSeed();
-    runD(web);
-  });
-
-  it('Scenario E: project exemption & month rollover (ACCUMULATE + RESET) matches on Server & Web', () => {
-    const se = getScenario('scenario_e_project_exemption_and_month_rollover');
-
-    const runE = (engine: LedgerRepository | LocalLedgerEngine) => {
-      for (let i = 0; i < 4; i++) {
-        engine.recordFromDsl(se.actions[i].rawText, se.actions[i].txDate);
-      }
-      const dNov =
-        engine instanceof LocalLedgerEngine
-          ? engine.getMonthlyBudgetDashboard('2026-11', '2026-11-15')
-          : engine.getMonthlyBudgetStatus('2026-11', '2026-11-15');
-      assertDashboardMatch(dNov, se.expected.nov_2026_budget_status);
-
-      const decRollover = engine.executeMonthRollover(
-        se.actions[4].fromYearMonth,
-        se.actions[4].toYearMonth
-      );
-      const decPools = Array.isArray(decRollover)
-        ? decRollover
-        : (decRollover as any).pools;
-      assertPoolsMatch(decPools, se.expected.dec_2026_after_all_accumulate_rollover);
-
-      engine.recordFromDsl(se.actions[5].rawText, se.actions[5].txDate);
-      const dDec =
-        engine instanceof LocalLedgerEngine
-          ? engine.getMonthlyBudgetDashboard('2026-12', '2026-12-15')
-          : engine.getMonthlyBudgetStatus('2026-12', '2026-12-15');
-      assertDashboardMatch(dDec, se.expected.dec_2026_before_jan_rollover);
-
-      engine.upsertBudgetPool({
-        id: se.actions[6].id,
-        name: '高频饮食与洗护池',
-        pool_type: 'DAILY',
-        rollover_strategy: se.actions[6].rollover_strategy,
-      });
-
-      const janRollover = engine.executeMonthRollover(
-        se.actions[7].fromYearMonth,
-        se.actions[7].toYearMonth
-      );
-      const janPools = Array.isArray(janRollover)
-        ? janRollover
-        : (janRollover as any).pools;
-      assertPoolsMatch(janPools, se.expected.jan_2027_after_mixed_reset_accumulate_rollover);
-    };
-
-    runE(new LedgerRepository(':memory:', 'server-e'));
-    const web = new LocalLedgerEngine('web-e');
-    web.resetToSeed();
-    runE(web);
-  });
-
-  it('merges Web OpLogs cleanly into Server via Rust mergeOpLogEntries', () => {
+  it('merges oplogs cleanly via Rust mergeOpLogEntries', () => {
     const server = new LedgerRepository(':memory:', 'server-sync');
-    const web = new LocalLedgerEngine('web-sync');
-    web.resetToSeed();
-
-    const webTx = web.recordFromDsl('测试sync 25 #饮食', '2026-11-15');
-    const pendingOps = web.state.pendingSyncOps;
-    expect(pendingOps.length).toBeGreaterThan(0);
-
-    const serverExisting = server.getOpLogs();
-    const rustMerged = mergeOpLogEntries(serverExisting, pendingOps);
-    expect(rustMerged.mergedOps.length).toBeGreaterThan(0);
-    expect(
-      rustMerged.winningEntities.get(`TRANSACTION:${webTx.header.id}`)?.entity_id
-    ).toBe(webTx.header.id);
-
-    const applyRes = server.applyRemoteOpLogs(pendingOps);
-    expect(applyRes.appliedCount).toBeGreaterThan(0);
-    const syncedTxs = server.getRecentTransactions(10);
-    expect(syncedTxs.some((t) => t.header.id === webTx.header.id)).toBe(true);
+    const tx = server.recordFromDsl('同步测试 25 #饮食', '2026-11-15');
+    const ops = server.getOpLogs();
+    const merged = mergeOpLogEntries([], ops);
+    expect(merged.winningEntities.get(`TRANSACTION:${tx.header.id}`)?.entity_id).toBe(tx.header.id);
   });
 });
