@@ -6,7 +6,7 @@ mixin _LedgerEngineBackupMixin on _LedgerEngineBase {
     final out = <String>[];
     for (final src in sources) {
       if (src == null || src.trim().isEmpty) continue;
-      for (final raw in src.split(',')) {
+      for (final raw in src.split(RegExp(r'[,，]'))) {
         final kw = raw.trim();
         if (kw.isEmpty) continue;
         final key = kw.toLowerCase();
@@ -75,14 +75,9 @@ mixin _LedgerEngineBackupMixin on _LedgerEngineBase {
                 : 'FLEX';
             final rawRoll = _asStr(row['rollover_strategy'], 'ACCUMULATE');
             final safeRoll = rawRoll == 'RESET' ? 'RESET' : 'ACCUMULATE';
-            final seedKw = _seedBudgetPools
-                .where((sp) => sp['id'] == id)
-                .map((sp) => sp['keywords'] as String?)
-                .firstOrNull;
             final mergedKw = _mergeKeywords(<String?>[
               _asNullableStr(row['keywords']),
               ...?legacyKwByPool[id],
-              seedKw,
             ]);
             return <String, dynamic>{
               'id': id,

@@ -1127,4 +1127,70 @@ describe('Stage 4: @ledger/db SQLite Layer & LedgerRepository Integration Tests'
       expect(repo.getOpLogs()).toHaveLength(0);
     });
   });
+
+  describe('Budget pool keywords single source of truth', () => {
+    it('does not resurrect default seed keywords on reseedFromBundle and preserves null keywords', () => {
+      const repo = new LedgerRepository(':memory:', 'kw-sot-test');
+      repo.reseedFromBundle({
+        nodeId: 'mobile-1',
+        exportedAt: '2026-12-30T00:00:00.000Z',
+        budgetPools: [
+          {
+            id: 'POOL_DAILY',
+            name: '日常',
+            pool_type: 'DAILY',
+            is_monthly_budget: true,
+            rollover_strategy: 'ACCUMULATE',
+            keywords: '咖啡，奶茶, 咖啡',
+            sort_order: 10,
+          },
+          {
+            id: 'POOL_FLEX',
+            name: '弹性',
+            pool_type: 'FLEX',
+            is_monthly_budget: true,
+            rollover_strategy: 'ACCUMULATE',
+            keywords: null,
+            sort_order: 20,
+          },
+        ],
+        monthlyBudgets: [],
+        projectTags: [],
+        recurringRules: [],
+        transactions: [],
+        oplogs: [],
+      });
+
+      const pools = repo.getBudgetPools();
+      const daily = pools.find((p) => p.id === 'POOL_DAILY')!;
+      const flex = pools.find((p) => p.id === 'POOL_FLEX')!;
+      expect(daily.keywords).toBe('咖啡,奶茶');
+      expect(flex.keywords).toBeNull();
+    });
+
+    it('normalizes Chinese commas and allows clearing keywords via upsertBudgetPool', () => {
+      const repo = new LedgerRepository(':memory:', 'kw-upsert-test');
+      const updated = repo.upsertBudgetPool({
+        id: 'POOL_DAILY',
+        name: '日常',
+        keywords: '外卖， 早餐 ,外卖',
+      });
+      expect(updated.keywords).toBe('外卖,早餐');
+
+      // Omitting keywords keeps existing value
+      const untouched = repo.upsertBudgetPool({
+        id: 'POOL_DAILY',
+        name: '日常饮食',
+      });
+      expect(untouched.keywords).toBe('外卖,早餐');
+
+      // Empty string clears keywords to null
+      const cleared = repo.upsertBudgetPool({
+        id: 'POOL_DAILY',
+        name: '日常饮食',
+        keywords: '   ',
+      });
+      expect(cleared.keywords).toBeNull();
+    });
+  });
 });

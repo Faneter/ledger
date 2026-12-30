@@ -29,7 +29,10 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
       if (isMonthlyBudget != null) pool['is_monthly_budget'] = isMonthlyBudget;
       if (safeRollover != null) pool['rollover_strategy'] = safeRollover;
       if (description != null) pool['description'] = description;
-      if (keywords != null) pool['keywords'] = keywords;
+      if (keywords != null) {
+        pool['keywords'] =
+            _LedgerEngineBackupMixin._mergeKeywords(<String?>[keywords]);
+      }
       if (sortOrder != null) pool['sort_order'] = sortOrder;
     } else {
       pool = <String, dynamic>{
@@ -39,7 +42,8 @@ mixin _LedgerEngineBudgetsMixin on _LedgerEngineBase {
         'is_monthly_budget': isMonthlyBudget ?? true,
         'rollover_strategy': safeRollover ?? 'ACCUMULATE',
         'description': description,
-        'keywords': keywords,
+        'keywords':
+            _LedgerEngineBackupMixin._mergeKeywords(<String?>[keywords]),
         'sort_order': sortOrder ?? 50,
       };
       budgetPools.add(pool);

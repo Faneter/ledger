@@ -12,12 +12,14 @@ class PoolDialogResult {
     required this.baseAllocation,
     required this.rolloverStrategy,
     required this.description,
+    this.keywords = '',
   });
 
   final String name;
   final String baseAllocation;
   final String rolloverStrategy;
   final String description;
+  final String keywords;
 }
 
 class PoolEditorDialog extends StatefulWidget {
@@ -29,6 +31,7 @@ class PoolEditorDialog extends StatefulWidget {
     required this.initialAlloc,
     required this.initialRollover,
     required this.initialDescription,
+    this.initialKeywords = '',
   });
 
   final bool isEdit;
@@ -37,6 +40,7 @@ class PoolEditorDialog extends StatefulWidget {
   final String initialAlloc;
   final String initialRollover;
   final String initialDescription;
+  final String initialKeywords;
 
   @override
   State<PoolEditorDialog> createState() => _PoolEditorDialogState();
@@ -46,6 +50,7 @@ class _PoolEditorDialogState extends State<PoolEditorDialog> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _allocCtrl;
   late final TextEditingController _descCtrl;
+  late final TextEditingController _keywordsCtrl;
   late String _rollover;
   String? _error;
 
@@ -55,6 +60,7 @@ class _PoolEditorDialogState extends State<PoolEditorDialog> {
     _nameCtrl = TextEditingController(text: widget.initialName);
     _allocCtrl = TextEditingController(text: widget.initialAlloc);
     _descCtrl = TextEditingController(text: widget.initialDescription);
+    _keywordsCtrl = TextEditingController(text: widget.initialKeywords);
     _rollover = widget.initialRollover;
   }
 
@@ -63,6 +69,7 @@ class _PoolEditorDialogState extends State<PoolEditorDialog> {
     _nameCtrl.dispose();
     _allocCtrl.dispose();
     _descCtrl.dispose();
+    _keywordsCtrl.dispose();
     super.dispose();
   }
 
@@ -121,6 +128,17 @@ class _PoolEditorDialogState extends State<PoolEditorDialog> {
               border: OutlineInputBorder(),
             ),
           ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _keywordsCtrl,
+            minLines: 1,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: '自动归池关键词 (选填)',
+              hintText: '用逗号分隔，如：咖啡,外卖,奶茶（留空可清空）',
+              border: OutlineInputBorder(),
+            ),
+          ),
         ],
       ),
       errorMessage: _error,
@@ -152,6 +170,7 @@ class _PoolEditorDialogState extends State<PoolEditorDialog> {
                 baseAllocation: rawAlloc,
                 rolloverStrategy: _rollover,
                 description: _descCtrl.text.trim(),
+                keywords: _keywordsCtrl.text.trim(),
               ),
             );
           },

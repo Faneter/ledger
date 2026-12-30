@@ -113,7 +113,7 @@ function mergeKeywordStrings(...sources: Array<string | null | undefined>): stri
   const out: string[] = [];
   for (const src of sources) {
     if (!src) continue;
-    for (const part of String(src).split(',')) {
+    for (const part of String(src).split(/[,，]/)) {
       const kw = part.trim();
       if (!kw) continue;
       const key = kw.toLowerCase();
@@ -409,9 +409,6 @@ export class LedgerRepository {
 
         // 1. Collect keywords from legacy categories table grouped by default_pool_id
         const kwByPool = new Map<string, string[]>();
-        for (const dp of DEFAULT_BUDGET_POOLS) {
-          if (dp.keywords) kwByPool.set(dp.id, [dp.keywords]);
-        }
         if (tables.has('categories')) {
           const oldCats = this.db
             .prepare('SELECT default_pool_id, keywords FROM categories ORDER BY sort_order ASC')
@@ -1447,7 +1444,9 @@ export class LedgerRepository {
       description:
         pool.description !== undefined ? pool.description : (existing?.description ?? null),
       keywords:
-        pool.keywords !== undefined ? pool.keywords : (existing?.keywords ?? null),
+        pool.keywords !== undefined
+          ? mergeKeywordStrings(pool.keywords)
+          : (existing?.keywords ?? null),
       sort_order: pool.sort_order ?? existing?.sort_order ?? 50,
     };
 
@@ -2154,9 +2153,6 @@ export class LedgerRepository {
 
         // Merge any legacy categories keywords if importing a v1 bundle
         const legacyKwByPool = new Map<string, string[]>();
-        for (const dp of DEFAULT_BUDGET_POOLS) {
-          if (dp.keywords) legacyKwByPool.set(dp.id, [dp.keywords]);
-        }
         if (Array.isArray(bundle.categories)) {
           for (const c of bundle.categories) {
             const pid = sanitizePoolId(c.default_pool_id);

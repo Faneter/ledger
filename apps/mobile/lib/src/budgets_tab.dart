@@ -107,6 +107,7 @@ class _BudgetsTabState extends State<BudgetsTab> {
             : '300.00',
         initialRollover: (def?['rollover_strategy'] as String?) ?? 'ACCUMULATE',
         initialDescription: (def?['description'] as String?) ?? '',
+        initialKeywords: (def?['keywords'] as String?) ?? '',
       ),
     );
 
@@ -118,6 +119,7 @@ class _BudgetsTabState extends State<BudgetsTab> {
           name: result.name,
           rolloverStrategy: result.rolloverStrategy,
           description: result.description.isEmpty ? null : result.description,
+          keywords: result.keywords,
           isMonthlyBudget: true,
         );
         engine.setMonthlyBudget(
