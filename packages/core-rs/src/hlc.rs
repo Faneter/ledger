@@ -182,6 +182,76 @@ fn extract_str_or_num_field(payload: &JsonVal, keys: &[&str]) -> Option<String> 
     None
 }
 
+fn is_causal_descendant(
+    start_hlc: &str,
+    target_hlc: &str,
+    op_by_hlc: &BTreeMap<&str, &SyncOpLogEntry>,
+) -> bool {
+    if start_hlc == target_hlc {
+        return false;
+    }
+    let mut visited: BTreeSet<&str> = BTreeSet::new();
+    let mut cur = start_hlc;
+    for _ in 0..64 {
+        if !visited.insert(cur) {
+            return false;
+        }
+        let Some(op) = op_by_hlc.get(cur) else {
+            return false;
+        };
+        let payload = parse_json(&op.payload_json).unwrap_or(JsonVal::Null);
+        let Some(parent) = extract_str_or_num_field(&payload, &["base_hlc"]) else {
+            return false;
+        };
+        if parent == target_hlc {
+            return true;
+        }
+        let Some(parent_op) = op_by_hlc.get(parent.as_str()) else {
+            return false;
+        };
+        cur = parent_op.hlc.as_str();
+    }
+    false
+}
+
+fn is_tx_deleted(op: &SyncOpLogEntry, payload: &JsonVal) -> bool {
+    if op.op_type == "DELETE" {
+        return true;
+    }
+    let flag = payload
+        .get_non_null("is_deleted")
+        .or_else(|| payload.get_non_null("header").and_then(|h| h.get_non_null("is_deleted")));
+    match flag {
+        Some(JsonVal::Bool(b)) => *b,
+        Some(v) => v.as_i64() == Some(1),
+        None => false,
+    }
+}
+
+fn format_tx_conflict_summary(op: &SyncOpLogEntry, payload: &JsonVal) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(note) = extract_str_or_num_field(payload, &["merchant_or_note", "raw_input_text"]) {
+        parts.push(note);
+    }
+    if let Some(total_net) = extract_str_or_num_field(payload, &["total_net"]) {
+        parts.push(format!("¥{}", total_net));
+    }
+    if let Some(tx_date) = extract_str_or_num_field(payload, &["tx_date"]) {
+        parts.push(tx_date);
+    }
+    let body = if parts.is_empty() {
+        op.entity_id.clone()
+    } else {
+        parts.join(" · ")
+    };
+    let prefix = if is_tx_deleted(op, payload) {
+        "[已删除] "
+    } else {
+        ""
+    };
+    format!("{}{}（节点：{}）", prefix, body, op.node_id)
+}
+
 pub fn merge_oplog_entries(
     existing_ops: &[SyncOpLogEntry],
     incoming_ops: &[SyncOpLogEntry],
@@ -209,6 +279,10 @@ pub fn merge_oplog_entries(
         let entity_key = format!("{}:{}", op.entity_type, op.entity_id);
         winning_entities.insert(entity_key, op.clone());
     }
+    let op_by_hlc: BTreeMap<&str, &SyncOpLogEntry> = merged_ops
+        .iter()
+        .map(|op| (op.hlc.as_str(), op))
+        .collect();
 
     let mut detected_conflicts: Vec<JsonVal> = Vec::new();
 
@@ -254,8 +328,7 @@ pub fn merge_oplog_entries(
                 let loser_payload =
                     parse_json(&loser_op.payload_json).unwrap_or(JsonVal::Null);
 
-                let winner_base_hlc = extract_str_or_num_field(&winner_payload, &["base_hlc"]);
-                if winner_base_hlc.as_deref() == Some(loser_op.hlc.as_str()) {
+                if is_causal_descendant(&winner_op.hlc, &loser_op.hlc, &op_by_hlc) {
                     continue;
                 }
 
@@ -292,17 +365,11 @@ pub fn merge_oplog_entries(
                 );
                 cm.insert(
                     String::from("winner_summary"),
-                    JsonVal::Str(format!(
-                        "Winner (Node {}) updated transaction {} at HLC {}",
-                        winner_op.node_id, entity_id, winner_op.hlc
-                    )),
+                    JsonVal::Str(format_tx_conflict_summary(winner_op, &winner_payload)),
                 );
                 cm.insert(
                     String::from("loser_summary"),
-                    JsonVal::Str(format!(
-                        "Loser (Node {}) updated transaction {} at HLC {}",
-                        loser_op.node_id, entity_id, loser_op.hlc
-                    )),
+                    JsonVal::Str(format_tx_conflict_summary(loser_op, &loser_payload)),
                 );
                 cm.insert(
                     String::from("loser_payload_json"),
@@ -414,4 +481,157 @@ pub fn merge_oplog_entries(
         JsonVal::Arr(detected_conflicts),
     );
     Ok(JsonVal::Obj(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_op(
+        hlc: &str,
+        node_id: &str,
+        tx_id: &str,
+        note: &str,
+        net: &str,
+        tx_date: &str,
+        base_hlc: Option<&str>,
+        is_deleted: bool,
+    ) -> SyncOpLogEntry {
+        let base_part = match base_hlc {
+            Some(b) => format!(",\"base_hlc\":\"{}\"", b),
+            None => String::new(),
+        };
+        let payload_json = format!(
+            "{{\"header\":{{\"id\":\"{}\",\"tx_date\":\"{}\",\"tx_type\":\"EXPENSE\",\"total_net\":\"{}\",\"merchant_or_note\":\"{}\",\"is_deleted\":{}}}{}}}",
+            tx_id, tx_date, net, note, is_deleted, base_part
+        );
+        SyncOpLogEntry {
+            hlc: hlc.to_string(),
+            node_id: node_id.to_string(),
+            entity_type: String::from("TRANSACTION"),
+            entity_id: tx_id.to_string(),
+            op_type: String::from("UPSERT"),
+            payload_json,
+            created_at: String::from("2026-12-30T14:00:00Z"),
+            raw: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn sequential_cross_device_edit_has_no_conflict() {
+        let op1 = make_op(
+            "000000000001000-0000-server-master",
+            "server-master",
+            "tx_1",
+            "理发",
+            "20.00",
+            "2026-12-30",
+            None,
+            false,
+        );
+        let op2 = make_op(
+            "000000000002000-0000-mobile-a",
+            "mobile-a",
+            "tx_1",
+            "理发",
+            "20.00",
+            "2026-12-01",
+            Some(&op1.hlc),
+            false,
+        );
+        let res = merge_oplog_entries(&[op1], &[op2], "2026-12-31T00:00:00Z").unwrap();
+        assert_eq!(res.get("detectedConflicts").unwrap().as_arr().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn multi_edit_offline_chain_has_no_conflict() {
+        let op1 = make_op(
+            "000000000001000-0000-server-master",
+            "server-master",
+            "tx_2",
+            "午餐",
+            "18.00",
+            "2026-12-30",
+            None,
+            false,
+        );
+        let op2 = make_op(
+            "000000000002000-0000-mobile-a",
+            "mobile-a",
+            "tx_2",
+            "午餐加蛋",
+            "20.00",
+            "2026-12-30",
+            Some(&op1.hlc),
+            false,
+        );
+        let op3 = make_op(
+            "000000000003000-0000-mobile-a",
+            "mobile-a",
+            "tx_2",
+            "午餐加蛋",
+            "20.00",
+            "2026-12-29",
+            Some(&op2.hlc),
+            false,
+        );
+        let res = merge_oplog_entries(&[op1], &[op2, op3], "2026-12-31T00:00:00Z").unwrap();
+        assert_eq!(res.get("detectedConflicts").unwrap().as_arr().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn concurrent_fork_reports_readable_chinese_summary() {
+        let op1 = make_op(
+            "000000000001000-0000-server-master",
+            "server-master",
+            "tx_3",
+            "理发",
+            "20.00",
+            "2026-12-30",
+            None,
+            false,
+        );
+        let op_s2 = make_op(
+            "000000000002000-0000-server-master",
+            "server-master",
+            "tx_3",
+            "理发",
+            "25.00",
+            "2026-12-30",
+            Some(&op1.hlc),
+            false,
+        );
+        let op_m2 = make_op(
+            "000000000002500-0000-mobile-a",
+            "mobile-a",
+            "tx_3",
+            "理发",
+            "20.00",
+            "2026-12-01",
+            Some(&op1.hlc),
+            false,
+        );
+        let op_m3 = make_op(
+            "000000000003000-0000-mobile-a",
+            "mobile-a",
+            "tx_3",
+            "理发",
+            "20.00",
+            "2026-12-01",
+            Some(&op_m2.hlc),
+            true,
+        );
+        let res =
+            merge_oplog_entries(&[op1, op_s2], &[op_m2, op_m3], "2026-12-31T00:00:00Z").unwrap();
+        let conflicts = res.get("detectedConflicts").unwrap().as_arr().unwrap();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(
+            conflicts[0].get("winner_summary").unwrap().as_str().unwrap(),
+            "[已删除] 理发 · ¥20.00 · 2026-12-01（节点：mobile-a）"
+        );
+        assert_eq!(
+            conflicts[0].get("loser_summary").unwrap().as_str().unwrap(),
+            "理发 · ¥25.00 · 2026-12-30（节点：server-master）"
+        );
+    }
 }

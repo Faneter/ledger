@@ -177,6 +177,60 @@ describe('Core Financial Engines & Distributed HLC Synchronization (v2)', () => 
       expect(res.winningEntities.get('TRANSACTION:TX_100')?.node_id).toBe('nodeB');
       expect(res.detectedConflicts).toHaveLength(1);
       expect(res.detectedConflicts[0].conflict_type).toBe('CONCURRENT_TX_EDIT');
+      expect(res.detectedConflicts[0].winner_summary).toContain('Test TX');
+      expect(res.detectedConflicts[0].winner_summary).toContain('¥28.00');
+      expect(res.detectedConflicts[0].winner_summary).toContain('2026-11-12');
+      expect(res.detectedConflicts[0].winner_summary).toContain('nodeB');
+    });
+
+    it('suppresses conflicts on single sequential edit and multi-edit offline chains', () => {
+      const op1: SyncOpLogEntry = {
+        hlc: '000000000001000-0000-server-master',
+        node_id: 'server-master',
+        entity_type: 'TRANSACTION',
+        entity_id: 'TX_200',
+        op_type: 'UPSERT',
+        payload_json: JSON.stringify(createTx('TX_200', '20.00')),
+        created_at: '2026-12-30T14:00:00Z',
+      };
+      const op2: SyncOpLogEntry = {
+        hlc: '000000000002000-0000-mobile-a',
+        node_id: 'mobile-a',
+        entity_type: 'TRANSACTION',
+        entity_id: 'TX_200',
+        op_type: 'UPSERT',
+        payload_json: JSON.stringify({ ...createTx('TX_200', '22.00'), base_hlc: op1.hlc }),
+        created_at: '2026-12-31T02:00:00Z',
+      };
+      const op3: SyncOpLogEntry = {
+        hlc: '000000000003000-0000-mobile-a',
+        node_id: 'mobile-a',
+        entity_type: 'TRANSACTION',
+        entity_id: 'TX_200',
+        op_type: 'UPSERT',
+        payload_json: JSON.stringify({ ...createTx('TX_200', '25.00'), base_hlc: op2.hlc }),
+        created_at: '2026-12-31T03:00:00Z',
+      };
+
+      expect(mergeOpLogEntries([op1], [op2]).detectedConflicts).toHaveLength(0);
+      expect(mergeOpLogEntries([op1], [op2, op3]).detectedConflicts).toHaveLength(0);
+
+      // True concurrent fork after op1 still detects conflict with readable Chinese summaries
+      const opS2: SyncOpLogEntry = {
+        hlc: '000000000002500-0000-server-master',
+        node_id: 'server-master',
+        entity_type: 'TRANSACTION',
+        entity_id: 'TX_200',
+        op_type: 'UPSERT',
+        payload_json: JSON.stringify({ ...createTx('TX_200', '19.00'), base_hlc: op1.hlc }),
+        created_at: '2026-12-31T02:30:00Z',
+      };
+      const forkRes = mergeOpLogEntries([op1, opS2], [op2, op3]);
+      expect(forkRes.detectedConflicts).toHaveLength(1);
+      expect(forkRes.detectedConflicts[0].winner_summary).toContain('¥25.00');
+      expect(forkRes.detectedConflicts[0].winner_summary).toContain('节点：mobile-a');
+      expect(forkRes.detectedConflicts[0].loser_summary).toContain('¥19.00');
+      expect(forkRes.detectedConflicts[0].loser_summary).toContain('节点：server-master');
     });
   });
 });
