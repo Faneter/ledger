@@ -2,7 +2,10 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { promisify } from 'node:util';
 import { URL } from 'node:url';
+
+const gzipAsync = promisify(zlib.gzip);
 import {
   ProjectTag,
   SyncOpLogEntry,
@@ -29,6 +32,20 @@ import {
 import { SnapshotManager } from './snapshots.js';
 import { handleMcpHttpRequest } from './mcp.js';
 
+export interface ServerLogEntry {
+  ts: string;
+  level: 'info' | 'warn' | 'error';
+  event: 'http_request' | 'security_event' | 'audit_event' | 'server_error';
+  ip: string;
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+  role?: string;
+  reason?: string;
+  detail?: Record<string, unknown>;
+}
+
 export interface LedgerServerOptions {
   dbPath?: string;
   nodeId?: string;
@@ -41,6 +58,13 @@ export interface LedgerServerOptions {
   requireAuth?: boolean;
   mcpReadOnly?: boolean;
   enableTestEndpoints?: boolean;
+  enableAdminApi?: boolean;
+  allowReseed?: boolean;
+  headersTimeoutMs?: number;
+  requestTimeoutMs?: number;
+  keepAliveTimeoutMs?: number;
+  enableAccessLog?: boolean;
+  logger?: (entry: ServerLogEntry) => void;
   corsOrigins?: string[] | '*';
   backupDir?: string;
   maxSnapshots?: number;
@@ -67,7 +91,7 @@ export interface InjectResponse {
 export interface LedgerServerInstance {
   inject(req: InjectRequest): Promise<InjectResponse>;
   listen(port: number, host?: string): Promise<http.Server>;
-  close(): Promise<void>;
+  close(timeoutMs?: number): Promise<void>;
   readonly repo: LedgerRepository;
   readonly serverEpochId: string;
   readonly server: http.Server | null;
@@ -101,6 +125,148 @@ interface DispatchResult {
   filePath?: string;
 }
 
+const YEAR_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const CONFLICT_RESOLVE_RE = /^\/api\/conflicts\/[^/]+\/resolve$/;
+
+function safeDecodeParam(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
+function isValidYearMonth(ym: string): boolean {
+  return YEAR_MONTH_RE.test(ym);
+}
+
+function isValidIsoDate(d: string): boolean {
+  const m = ISO_DATE_RE.exec(d);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+function parseTransactionLimit(raw: string | null): number | null {
+  if (raw === null || raw.trim() === '') return 100;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  if (!Number.isSafeInteger(num) || num < 1) return null;
+  return Math.min(num, 1000);
+}
+
+function isCoreClientApiRoute(method: string, pathname: string): boolean {
+  if (method === 'GET' && pathname === '/api/health') return true;
+  if (method === 'GET' && pathname === '/api/sync/status') return true;
+  if (method === 'POST' && pathname === '/api/sync/exchange') return true;
+  if (method === 'POST' && pathname === '/api/sync/reseed') return true;
+  if (method === 'GET' && pathname === '/api/conflicts') return true;
+  if (method === 'POST' && CONFLICT_RESOLVE_RE.test(pathname)) return true;
+  return false;
+}
+
+function getSecurityHeaders(pathname: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+  };
+  if (pathname === '/mcp' || pathname.startsWith('/api')) {
+    headers['Cache-Control'] = 'private, no-store';
+  }
+  return headers;
+}
+
+function applySecurityHeaders(
+  pathname: string,
+  res: http.ServerResponse
+): void {
+  const headers = getSecurityHeaders(pathname);
+  for (const [k, v] of Object.entries(headers)) {
+    res.setHeader(k, v);
+  }
+}
+
+function defaultServerLogger(entry: ServerLogEntry): void {
+  const line = JSON.stringify(entry);
+  if (entry.level === 'error') {
+    console.error(line);
+  } else if (entry.level === 'warn') {
+    console.warn(line);
+  } else {
+    console.log(line);
+  }
+}
+
+function readRequestBody(
+  req: http.IncomingMessage,
+  limit: number
+): Promise<
+  { ok: true; raw: string } | { ok: false; reason: 'too_large' | 'aborted' }
+> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const cleanup = () => {
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.removeListener('error', onError);
+      req.removeListener('aborted', onAborted);
+    };
+
+    const finish = (
+      result:
+        | { ok: true; raw: string }
+        | { ok: false; reason: 'too_large' | 'aborted' }
+    ) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const onData = (chunk: Buffer | string) => {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      totalBytes += buf.length;
+      if (totalBytes > limit) {
+        req.pause();
+        finish({ ok: false, reason: 'too_large' });
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = () => {
+      if (settled) return;
+      finish({ ok: true, raw: Buffer.concat(chunks).toString('utf-8') });
+    };
+
+    const onError = () => {
+      finish({ ok: false, reason: 'aborted' });
+    };
+
+    const onAborted = () => {
+      finish({ ok: false, reason: 'aborted' });
+    };
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
+  });
+}
+
 export function createLedgerServer(
   options: LedgerServerOptions = {}
 ): LedgerServerInstance {
@@ -112,10 +278,26 @@ export function createLedgerServer(
       ? options.serveStatic
       : Boolean(clientDistDir);
   const enableTestEndpoints = Boolean(options.enableTestEndpoints);
+  const enableAdminApi = options.enableAdminApi ?? true;
+  const allowReseed = options.allowReseed ?? true;
+  const headersTimeoutMs = options.headersTimeoutMs ?? 20_000;
+  const requestTimeoutMs = options.requestTimeoutMs ?? 60_000;
+  const keepAliveTimeoutMs = options.keepAliveTimeoutMs ?? 15_000;
+  const logSink =
+    options.logger ?? (options.enableAccessLog ? defaultServerLogger : null);
   const mcpReadOnly = Boolean(options.mcpReadOnly);
   const corsOrigins: string[] | '*' = options.corsOrigins ?? '*';
   const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;
   const maxReseedBodyBytes = options.maxReseedBodyBytes ?? 20 * 1024 * 1024;
+
+  function emitLog(entry: ServerLogEntry): void {
+    if (!logSink) return;
+    try {
+      logSink(entry);
+    } catch {
+      // Never let logging failures break request handling
+    }
+  }
 
   const authConfig: AuthConfig = {
     apiKey: options.apiKey,
@@ -195,6 +377,7 @@ export function createLedgerServer(
   }
 
   let serverInstance: http.Server | null = null;
+  let closePromise: Promise<void> | null = null;
 
   function getCorsHeaders(
     reqHeaders: Record<string, string | string[] | undefined>
@@ -389,6 +572,18 @@ export function createLedgerServer(
   }): Promise<DispatchResult> {
     const { method, pathname, query, body, auth } = req;
 
+    if (
+      pathname.startsWith('/api') &&
+      !enableAdminApi &&
+      !isCoreClientApiRoute(method, pathname) &&
+      !(enableTestEndpoints && method === 'POST' && pathname === '/api/sync/simulate-crash')
+    ) {
+      return {
+        statusCode: 404,
+        body: { error: `Endpoint not found: ${method} ${pathname}` },
+      };
+    }
+
     // 1. GET /api/health
     if (method === 'GET' && pathname === '/api/health') {
       if (auth.authEnabled && auth.role !== 'admin') {
@@ -411,12 +606,26 @@ export function createLedgerServer(
 
     // 2. GET /api/state
     if (method === 'GET' && pathname === '/api/state') {
+      const rawYm = query.get('yearMonth');
+      if (rawYm !== null && rawYm.trim() !== '' && !isValidYearMonth(rawYm.trim())) {
+        return {
+          statusCode: 400,
+          body: { error: 'yearMonth must be a valid YYYY-MM string' },
+        };
+      }
+      const rawCd = query.get('currentDate');
+      if (rawCd !== null && rawCd.trim() !== '' && !isValidIsoDate(rawCd.trim())) {
+        return {
+          statusCode: 400,
+          body: { error: 'currentDate must be a valid YYYY-MM-DD date' },
+        };
+      }
       const ym =
-        query.get('yearMonth') ||
+        (rawYm && rawYm.trim()) ||
         options.currentYearMonth ||
         getLocalYearMonthStr();
       const cd =
-        query.get('currentDate') ||
+        (rawCd && rawCd.trim()) ||
         options.currentDate ||
         getLocalTodayDateStr();
       const oplogs = repo.getOpLogs();
@@ -533,7 +742,10 @@ export function createLedgerServer(
     // 12. POST /api/conflicts/:id/resolve
     const conflictResolveMatch = pathname.match(/^\/api\/conflicts\/([^/]+)\/resolve$/);
     if (method === 'POST' && conflictResolveMatch) {
-      const id = decodeURIComponent(conflictResolveMatch[1]);
+      const id = safeDecodeParam(conflictResolveMatch[1]);
+      if (id === null) {
+        return { statusCode: 400, body: { error: 'Invalid URL path encoding' } };
+      }
       const { resolution } = (body as any) || {};
       if (resolution !== 'KEEP_WINNER' && resolution !== 'USE_LOSER') {
         return {
@@ -636,6 +848,14 @@ export function createLedgerServer(
 
     // 15. POST /api/sync/reseed
     if (method === 'POST' && pathname === '/api/sync/reseed') {
+      if (!allowReseed) {
+        return {
+          statusCode: 403,
+          body: {
+            error: 'Reseed is disabled on this server (ALLOW_RESEED=false)',
+          },
+        };
+      }
       const { bundle } = (body as any) || {};
       if (
         !bundle ||
@@ -766,7 +986,10 @@ export function createLedgerServer(
         /^\/api\/snapshots\/([^/]+)\/restore$/
       );
       if (method === 'POST' && snapRestoreMatch) {
-        const id = decodeURIComponent(snapRestoreMatch[1]);
+        const id = safeDecodeParam(snapRestoreMatch[1]);
+        if (id === null) {
+          return { statusCode: 400, body: { error: 'Invalid URL path encoding' } };
+        }
         try {
           const result = snapshotManager.restoreSnapshot(repo, id);
           if (!result) {
@@ -796,7 +1019,10 @@ export function createLedgerServer(
 
       const snapGetMatch = pathname.match(/^\/api\/snapshots\/([^/]+)$/);
       if (method === 'GET' && snapGetMatch) {
-        const id = decodeURIComponent(snapGetMatch[1]);
+        const id = safeDecodeParam(snapGetMatch[1]);
+        if (id === null) {
+          return { statusCode: 400, body: { error: 'Invalid URL path encoding' } };
+        }
         const found = snapshotManager.getSnapshotBundle(id);
         if (!found) {
           return {
@@ -816,7 +1042,13 @@ export function createLedgerServer(
       return { statusCode: 200, body: repo.getConflicts() };
     }
     if (method === 'GET' && pathname === '/api/transactions') {
-      const limit = Number(query.get('limit') || 100);
+      const limit = parseTransactionLimit(query.get('limit'));
+      if (limit === null) {
+        return {
+          statusCode: 400,
+          body: { error: 'limit must be a positive integer (1..1000)' },
+        };
+      }
       return { statusCode: 200, body: repo.getRecentTransactions(limit) };
     }
 
@@ -837,7 +1069,10 @@ export function createLedgerServer(
     // 19. PUT /api/transactions/:id
     let txMatch = pathname.match(/^\/api\/transactions\/([^/]+)$/);
     if (method === 'PUT' && txMatch) {
-      const id = decodeURIComponent(txMatch[1]);
+      const id = safeDecodeParam(txMatch[1]);
+      if (id === null) {
+        return { statusCode: 400, body: { error: 'Invalid URL path encoding' } };
+      }
       try {
         const tx = repo.updateTransaction(id, body as any);
         return { statusCode: 200, body: { transaction: tx } };
@@ -848,7 +1083,10 @@ export function createLedgerServer(
 
     // 20. DELETE /api/transactions/:id
     if (method === 'DELETE' && txMatch) {
-      const id = decodeURIComponent(txMatch[1]);
+      const id = safeDecodeParam(txMatch[1]);
+      if (id === null) {
+        return { statusCode: 400, body: { error: 'Invalid URL path encoding' } };
+      }
       try {
         const tx = repo.deleteTransaction(id);
         return { statusCode: 200, body: { transaction: tx, deleted: true } };
@@ -870,7 +1108,10 @@ export function createLedgerServer(
     // 25. DELETE /api/budget-pools/:id
     let poolMatch = pathname.match(/^\/api\/budget-pools\/([^/]+)$/);
     if (method === 'DELETE' && poolMatch) {
-      const id = decodeURIComponent(poolMatch[1]);
+      const id = safeDecodeParam(poolMatch[1]);
+      if (id === null) {
+        return { statusCode: 400, body: { error: 'Invalid URL path encoding' } };
+      }
       try {
         repo.deleteBudgetPool(id);
         return { statusCode: 200, body: { success: true } };
@@ -902,7 +1143,10 @@ export function createLedgerServer(
     // 30. DELETE /api/project-tags/:id
     let tagMatch = pathname.match(/^\/api\/project-tags\/([^/]+)$/);
     if (method === 'DELETE' && tagMatch) {
-      const id = decodeURIComponent(tagMatch[1]);
+      const id = safeDecodeParam(tagMatch[1]);
+      if (id === null) {
+        return { statusCode: 400, body: { error: 'Invalid URL path encoding' } };
+      }
       try {
         repo.deleteProjectTag(id);
         return { statusCode: 200, body: { success: true } };
@@ -924,7 +1168,14 @@ export function createLedgerServer(
     // 34. DELETE /api/recurring-rules/:id
     let ruleMatch = pathname.match(/^\/api\/recurring-rules\/([^/]+)$/);
     if (method === 'DELETE' && ruleMatch) {
-      const id = Number(decodeURIComponent(ruleMatch[1]));
+      const decodedId = safeDecodeParam(ruleMatch[1]);
+      if (decodedId === null) {
+        return { statusCode: 400, body: { error: 'Invalid URL path encoding' } };
+      }
+      const id = Number(decodedId);
+      if (!Number.isInteger(id) || id <= 0) {
+        return { statusCode: 400, body: { error: 'Invalid recurring rule ID' } };
+      }
       try {
         repo.deleteRecurringRule(id);
         return { statusCode: 200, body: { success: true } };
@@ -936,7 +1187,14 @@ export function createLedgerServer(
     // 35. POST /api/recurring-rules/:id/execute
     let ruleExecMatch = pathname.match(/^\/api\/recurring-rules\/([^/]+)\/execute$/);
     if (method === 'POST' && ruleExecMatch) {
-      const id = Number(decodeURIComponent(ruleExecMatch[1]));
+      const decodedId = safeDecodeParam(ruleExecMatch[1]);
+      if (decodedId === null) {
+        return { statusCode: 400, body: { error: 'Invalid URL path encoding' } };
+      }
+      const id = Number(decodedId);
+      if (!Number.isInteger(id) || id <= 0) {
+        return { statusCode: 400, body: { error: 'Invalid recurring rule ID' } };
+      }
       const { txDate } = (body as any) || {};
       try {
         const tx = repo.executeRecurringRule(id, txDate);
@@ -1034,6 +1292,8 @@ export function createLedgerServer(
         clientIp,
       });
 
+      const securityHeaders = getSecurityHeaders(urlObj.pathname);
+
       if (result.isStatic && result.filePath) {
         const ext = path.extname(result.filePath).toLowerCase();
         const mime = MIME_TYPES[ext] ?? 'text/plain; charset=utf-8';
@@ -1043,6 +1303,7 @@ export function createLedgerServer(
           headers: {
             'content-type': mime,
             'access-control-allow-origin': '*',
+            ...securityHeaders,
             ...(result.headers ?? {}),
           },
           body: fileContent,
@@ -1054,6 +1315,7 @@ export function createLedgerServer(
         headers: {
           'content-type': 'application/json; charset=utf-8',
           'access-control-allow-origin': '*',
+          ...securityHeaders,
           ...(result.headers ?? {}),
         },
         body: result.body,
@@ -1067,106 +1329,99 @@ export function createLedgerServer(
 
       return new Promise((resolve, reject) => {
         const srv = http.createServer(async (req, res) => {
-          applyCorsHeaders(req, res);
-
-          if (req.method === 'OPTIONS') {
-            res.statusCode = 204;
-            res.end();
-            return;
-          }
-
-          const hostHeader = req.headers.host || `localhost:${port}`;
-          const rawUrl = req.url ?? '/';
-          const urlObj = new URL(rawUrl, `http://${hostHeader}`);
-          const pathname = urlObj.pathname;
+          const startMs = Date.now();
           const method = (req.method ?? 'GET').toUpperCase();
-
-          // Reject raw path traversal before URL normalization collapses `..`
-          if (serveStatic && !pathname.startsWith('/api') && pathname !== '/mcp') {
-            const pathPart = rawUrl.split('?')[0];
-            let decodedRaw = pathPart;
-            try {
-              decodedRaw = decodeURIComponent(pathPart);
-            } catch {
-              res.statusCode = 400;
-              res.setHeader('Content-Type', 'application/json; charset=utf-8');
-              res.end(JSON.stringify({ error: 'Invalid URL path encoding' }));
-              return;
-            }
-            if (/(^|[/\\])\.\.([/\\]|$)/.test(decodedRaw)) {
-              res.statusCode = 403;
-              res.setHeader('Content-Type', 'application/json; charset=utf-8');
-              res.end(JSON.stringify({ error: 'Forbidden' }));
-              return;
-            }
-          }
-
-          // Stream request body with strict byte cap
-          let bodyData: any = undefined;
-          if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-            const limit =
-              pathname === '/api/sync/reseed' ? maxReseedBodyBytes : maxBodyBytes;
-            const chunks: Buffer[] = [];
-            let totalBytes = 0;
-            let tooLarge = false;
-            for await (const chunk of req) {
-              const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-              totalBytes += buf.length;
-              if (totalBytes > limit) {
-                tooLarge = true;
-                break;
-              }
-              chunks.push(buf);
-            }
-            if (tooLarge) {
-              res.statusCode = 413;
-              res.setHeader('Content-Type', 'application/json; charset=utf-8');
-              res.end(
-                JSON.stringify({
-                  error: `Payload Too Large: request body exceeds ${limit} bytes`,
-                })
-              );
-              return;
-            }
-            const rawBody = Buffer.concat(chunks).toString('utf-8');
-            if (rawBody.trim().length > 0) {
-              try {
-                bodyData = JSON.parse(rawBody);
-              } catch {
-                res.statusCode = 400;
-                res.setHeader('Content-Type', 'application/json; charset=utf-8');
-                if (pathname === '/mcp') {
-                  res.end(
-                    JSON.stringify({
-                      jsonrpc: '2.0',
-                      error: { code: -32700, message: 'Parse error: invalid JSON' },
-                      id: null,
-                    })
-                  );
-                } else {
-                  res.end(JSON.stringify({ error: 'Invalid JSON request body' }));
-                }
-                return;
-              }
-            }
-          }
-
+          let logPath = (req.url ?? '/').split('?')[0] || '/';
+          let logRole: string | undefined;
+          let logReason: string | undefined;
+          let logEvent: ServerLogEntry['event'] = 'http_request';
+          let logDetail: Record<string, unknown> | undefined;
           const clientIp = resolveClientIp(
             req.socket?.remoteAddress,
             req.headers,
             trustProxy
           );
 
-          // Remote MCP endpoint (Streamable HTTP, stateless)
-          if (pathname === '/mcp') {
+          try {
+            applyCorsHeaders(req, res);
+            applySecurityHeaders('/', res);
+
+            if (method === 'OPTIONS') {
+              res.statusCode = 204;
+              res.end();
+              return;
+            }
+
+            const hostHeader = req.headers.host || `localhost:${port}`;
+            const rawUrl = req.url ?? '/';
+            let urlObj: URL;
+            try {
+              urlObj = new URL(rawUrl, `http://${hostHeader}`);
+            } catch {
+              logReason = 'invalid_url_or_host';
+              logEvent = 'security_event';
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(
+                JSON.stringify({ error: 'Invalid Request URL or Host header' })
+              );
+              return;
+            }
+
+            const pathname = urlObj.pathname;
+            logPath = pathname;
+            applySecurityHeaders(pathname, res);
+
+            // Reject raw path traversal before URL normalization collapses `..`
+            if (serveStatic && !pathname.startsWith('/api') && pathname !== '/mcp') {
+              const pathPart = rawUrl.split('?')[0];
+              const decodedRaw = safeDecodeParam(pathPart);
+              if (decodedRaw === null) {
+                logReason = 'invalid_path_encoding';
+                logEvent = 'security_event';
+                res.statusCode = 400;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ error: 'Invalid URL path encoding' }));
+                return;
+              }
+              if (/(^|[/\\])\.\.([/\\]|$)/.test(decodedRaw)) {
+                logReason = 'path_traversal_blocked';
+                logEvent = 'security_event';
+                res.statusCode = 403;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ error: 'Forbidden' }));
+                return;
+              }
+            }
+
+            // Strictly run rate-limit & auth BEFORE reading or parsing request body
             const gate = evaluateRateLimitAndAuth(
               method,
-              '/mcp',
+              pathname,
               req.headers,
               clientIp
             );
             if (!gate.ok) {
+              logEvent = 'security_event';
+              if (gate.statusCode === 429) {
+                logReason =
+                  typeof gate.body.error === 'string' &&
+                  gate.body.error.includes('authentication')
+                    ? 'auth_blocked'
+                    : 'rate_limit';
+              } else if (gate.statusCode === 401) {
+                logReason = 'auth_failed';
+              } else {
+                logReason = 'forbidden';
+              }
               res.statusCode = gate.statusCode;
+              if (
+                req.headers['transfer-encoding'] ||
+                (typeof req.headers['content-length'] === 'string' &&
+                  Number(req.headers['content-length'].trim()) > 0)
+              ) {
+                res.setHeader('Connection', 'close');
+              }
               for (const [k, v] of Object.entries(gate.headers)) {
                 res.setHeader(k, v);
               }
@@ -1174,73 +1429,261 @@ export function createLedgerServer(
               res.end(JSON.stringify(gate.body));
               return;
             }
-            for (const [k, v] of Object.entries(gate.rateHeaders)) {
+            const { auth, rateHeaders } = gate;
+            logRole = auth.role;
+            for (const [k, v] of Object.entries(rateHeaders)) {
               res.setHeader(k, v);
             }
-            await handleMcpHttpRequest(req, res, bodyData, {
-              getRepo: () => repo,
-              readOnly: mcpReadOnly,
-            });
-            return;
-          }
 
-          const result = await dispatch({
-            method,
-            pathname,
-            query: urlObj.searchParams,
-            body: bodyData,
-            headers: (req.headers as Record<string, string>) || {},
-            clientIp,
-          });
-
-          if (result.isStatic && result.filePath) {
-            try {
-              const ext = path.extname(result.filePath).toLowerCase();
-              const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
-              const content = fs.readFileSync(result.filePath);
-              res.statusCode = result.statusCode;
-              res.setHeader('Content-Type', mime);
-              res.end(content);
-              return;
-            } catch {
-              res.statusCode = 404;
+            // Early reject disabled reseed BEFORE reading up to 20MB body
+            if (
+              method === 'POST' &&
+              pathname === '/api/sync/reseed' &&
+              !allowReseed
+            ) {
+              logEvent = 'security_event';
+              logReason = 'reseed_disabled';
+              res.statusCode = 403;
+              if (
+                req.headers['transfer-encoding'] ||
+                (typeof req.headers['content-length'] === 'string' &&
+                  Number(req.headers['content-length'].trim()) > 0)
+              ) {
+                res.setHeader('Connection', 'close');
+              }
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
-              res.end(JSON.stringify({ error: 'File Not Found' }));
+              res.end(
+                JSON.stringify({
+                  error:
+                    'Reseed is disabled on this server (ALLOW_RESEED=false)',
+                })
+              );
               return;
             }
-          }
 
-          res.statusCode = result.statusCode;
-          for (const [k, v] of Object.entries(result.headers ?? {})) {
-            res.setHeader(k, v);
-          }
-          if (!res.hasHeader('Content-Type')) {
-            res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          }
+            // Read request body with Content-Length pre-check and stream-safe cap
+            let bodyData: any = undefined;
+            if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+              const limit =
+                pathname === '/api/sync/reseed'
+                  ? maxReseedBodyBytes
+                  : maxBodyBytes;
+              const rawContentLength = req.headers['content-length'];
+              if (typeof rawContentLength === 'string') {
+                const parsedLen = Number(rawContentLength.trim());
+                if (Number.isFinite(parsedLen) && parsedLen > limit) {
+                  logEvent = 'security_event';
+                  logReason = 'payload_too_large';
+                  res.statusCode = 413;
+                  res.setHeader('Connection', 'close');
+                  res.setHeader(
+                    'Content-Type',
+                    'application/json; charset=utf-8'
+                  );
+                  res.end(
+                    JSON.stringify({
+                      error: `Payload Too Large: request body exceeds ${limit} bytes`,
+                    })
+                  );
+                  return;
+                }
+              }
 
-          const payloadBuf =
-            typeof result.body === 'string'
-              ? Buffer.from(result.body, 'utf-8')
-              : Buffer.from(JSON.stringify(result.body), 'utf-8');
+              const bodyResult = await readRequestBody(req, limit);
+              if (!bodyResult.ok) {
+                if (bodyResult.reason === 'too_large') {
+                  logEvent = 'security_event';
+                  logReason = 'payload_too_large';
+                  res.statusCode = 413;
+                  res.setHeader('Connection', 'close');
+                  res.setHeader(
+                    'Content-Type',
+                    'application/json; charset=utf-8'
+                  );
+                  res.end(
+                    JSON.stringify({
+                      error: `Payload Too Large: request body exceeds ${limit} bytes`,
+                    })
+                  );
+                  return;
+                }
+                logReason = 'client_aborted';
+                if (!res.writableEnded) {
+                  res.destroy();
+                }
+                return;
+              }
 
-          const acceptEncoding = String(req.headers['accept-encoding'] ?? '');
-          if (
-            pathname.startsWith('/api') &&
-            acceptEncoding.includes('gzip') &&
-            payloadBuf.length > 1024
-          ) {
-            const compressed = zlib.gzipSync(payloadBuf);
-            res.setHeader('Content-Encoding', 'gzip');
-            const prevVary = res.getHeader('Vary');
-            res.setHeader(
-              'Vary',
-              prevVary ? `${prevVary}, Accept-Encoding` : 'Accept-Encoding'
-            );
-            res.end(compressed);
-          } else {
-            res.end(payloadBuf);
+              if (bodyResult.raw.trim().length > 0) {
+                try {
+                  bodyData = JSON.parse(bodyResult.raw);
+                } catch {
+                  res.statusCode = 400;
+                  res.setHeader(
+                    'Content-Type',
+                    'application/json; charset=utf-8'
+                  );
+                  if (pathname === '/mcp') {
+                    res.end(
+                      JSON.stringify({
+                        jsonrpc: '2.0',
+                        error: {
+                          code: -32700,
+                          message: 'Parse error: invalid JSON',
+                        },
+                        id: null,
+                      })
+                    );
+                  } else {
+                    res.end(
+                      JSON.stringify({ error: 'Invalid JSON request body' })
+                    );
+                  }
+                  return;
+                }
+              }
+            }
+
+            // Remote MCP endpoint (Streamable HTTP, stateless)
+            if (pathname === '/mcp') {
+              await handleMcpHttpRequest(req, res, bodyData, {
+                getRepo: () => repo,
+                readOnly: mcpReadOnly,
+              });
+              return;
+            }
+
+            const result = await dispatchAuthed({
+              method,
+              pathname,
+              query: urlObj.searchParams,
+              body: bodyData,
+              auth,
+            });
+
+            if (result.isStatic && result.filePath) {
+              try {
+                const ext = path.extname(result.filePath).toLowerCase();
+                const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
+                const content = fs.readFileSync(result.filePath);
+                res.statusCode = result.statusCode;
+                res.setHeader('Content-Type', mime);
+                res.end(content);
+                return;
+              } catch {
+                res.statusCode = 404;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ error: 'File Not Found' }));
+                return;
+              }
+            }
+
+            res.statusCode = result.statusCode;
+            for (const [k, v] of Object.entries(result.headers ?? {})) {
+              res.setHeader(k, v);
+            }
+            if (!res.hasHeader('Content-Type')) {
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            }
+
+            if (
+              method === 'POST' &&
+              (pathname === '/api/sync/reseed' ||
+                /^\/api\/snapshots\/[^/]+\/restore$/.test(pathname) ||
+                pathname === '/api/sync/simulate-crash')
+            ) {
+              logEvent = 'audit_event';
+              logReason =
+                pathname === '/api/sync/reseed'
+                  ? 'reseed'
+                  : pathname === '/api/sync/simulate-crash'
+                    ? 'simulate_crash'
+                    : 'snapshot_restore';
+              if (result.body && typeof result.body === 'object') {
+                logDetail = {
+                  restored: result.body.restored,
+                  backupSnapshotId:
+                    result.body.backupSnapshotId ??
+                    result.body.safetyBackup?.id ??
+                    null,
+                };
+              }
+            } else if (
+              res.statusCode === 401 ||
+              res.statusCode === 403 ||
+              res.statusCode === 429
+            ) {
+              logEvent = 'security_event';
+            } else if (res.statusCode >= 500) {
+              logEvent = 'server_error';
+            }
+
+            const payloadBuf =
+              typeof result.body === 'string'
+                ? Buffer.from(result.body, 'utf-8')
+                : Buffer.from(JSON.stringify(result.body), 'utf-8');
+
+            const acceptEncoding = String(req.headers['accept-encoding'] ?? '');
+            if (
+              pathname.startsWith('/api') &&
+              acceptEncoding.includes('gzip') &&
+              payloadBuf.length > 1024
+            ) {
+              const compressed = await gzipAsync(payloadBuf);
+              res.setHeader('Content-Encoding', 'gzip');
+              const prevVary = res.getHeader('Vary');
+              res.setHeader(
+                'Vary',
+                prevVary ? `${prevVary}, Accept-Encoding` : 'Accept-Encoding'
+              );
+              res.end(compressed);
+            } else {
+              res.end(payloadBuf);
+            }
+          } catch (err) {
+            logEvent = 'server_error';
+            logReason = 'unhandled_handler_error';
+            logDetail = {
+              message: err instanceof Error ? err.message : String(err),
+            };
+            console.error('[LedgerServer] Unhandled request error:', err);
+            if (!res.headersSent) {
+              res.statusCode = 500;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({ error: 'Internal Server Error' }));
+            } else if (!res.writableEnded) {
+              res.end();
+            }
+          } finally {
+            const status = res.statusCode || 0;
+            const level: ServerLogEntry['level'] =
+              logEvent === 'server_error' || status >= 500
+                ? 'error'
+                : logEvent === 'security_event' ||
+                    status === 401 ||
+                    status === 403 ||
+                    status === 429
+                  ? 'warn'
+                  : 'info';
+            emitLog({
+              ts: new Date().toISOString(),
+              level,
+              event: logEvent,
+              ip: clientIp,
+              method,
+              path: logPath,
+              status,
+              durationMs: Date.now() - startMs,
+              ...(logRole ? { role: logRole } : {}),
+              ...(logReason ? { reason: logReason } : {}),
+              ...(logDetail ? { detail: logDetail } : {}),
+            });
           }
         });
+
+        srv.keepAliveTimeout = keepAliveTimeoutMs;
+        srv.headersTimeout = headersTimeoutMs;
+        srv.requestTimeout = requestTimeoutMs;
 
         srv.listen(port, host, () => {
           serverInstance = srv;
@@ -1253,23 +1696,47 @@ export function createLedgerServer(
       });
     },
 
-    async close(): Promise<void> {
-      if (autoBackupTimer) {
-        clearInterval(autoBackupTimer);
-        autoBackupTimer = null;
+    close(timeoutMs = 5_000): Promise<void> {
+      if (closePromise) {
+        return closePromise;
       }
-      try {
-        repo.close();
-      } catch {}
-      if (serverInstance) {
-        await new Promise<void>((resolve, reject) => {
-          serverInstance!.close((err) => {
-            if (err) reject(err);
-            else resolve();
-          });
-        });
-        serverInstance = null;
-      }
+
+      closePromise = (async () => {
+        if (serverInstance) {
+          const srv = serverInstance;
+          serverInstance = null;
+          let forceTimer: NodeJS.Timeout | null = null;
+          try {
+            const closeDone = new Promise<void>((resolve) => {
+              srv.close(() => resolve());
+            });
+            srv.closeIdleConnections?.();
+            const timeoutDone = new Promise<void>((resolve) => {
+              forceTimer = setTimeout(() => {
+                srv.closeAllConnections?.();
+                resolve();
+              }, timeoutMs);
+              forceTimer.unref?.();
+            });
+            await Promise.race([closeDone, timeoutDone]);
+          } finally {
+            if (forceTimer) {
+              clearTimeout(forceTimer);
+            }
+          }
+        }
+
+        if (autoBackupTimer) {
+          clearInterval(autoBackupTimer);
+          autoBackupTimer = null;
+        }
+
+        try {
+          repo.close();
+        } catch {}
+      })();
+
+      return closePromise;
     },
   };
 }

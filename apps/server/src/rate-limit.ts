@@ -1,13 +1,16 @@
 export type RateLimitTier = 'api' | 'heavy' | 'health';
 
+export type TrustProxyOption = boolean | number | 'cloudflare';
+
 export interface RateLimitConfig {
   enabled?: boolean;
   /**
-   * false (default): ignore X-Forwarded-For / X-Real-IP completely.
+   * false (default): ignore proxy IP headers completely.
    * true: trust 1 reverse-proxy hop (rightmost entry of X-Forwarded-For).
    * positive integer N: trust N proxy hops from the right of X-Forwarded-For.
+   * 'cloudflare': prefer CF-Connecting-IP, falling back to rightmost X-Forwarded-For / X-Real-IP / remoteAddress.
    */
-  trustProxy?: boolean | number;
+  trustProxy?: TrustProxyOption;
   apiWindowMs?: number;
   apiMaxRequests?: number;
   heavyWindowMs?: number;
@@ -70,8 +73,36 @@ function normalizeIp(raw: string | undefined): string {
 export function resolveClientIp(
   remoteAddress: string | undefined,
   headers: Record<string, string | string[] | undefined>,
-  trustProxy: boolean | number = false
+  trustProxy: TrustProxyOption = false
 ): string {
+  if (trustProxy === 'cloudflare') {
+    const cfIp = getHeaderValue(headers, 'cf-connecting-ip');
+    if (cfIp && cfIp.trim().length > 0) {
+      const first = cfIp
+        .split(',')
+        .map((s) => s.trim())
+        .find(Boolean);
+      if (first) {
+        return normalizeIp(first);
+      }
+    }
+    const xff = getHeaderValue(headers, 'x-forwarded-for');
+    if (xff) {
+      const list = xff
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (list.length > 0) {
+        return normalizeIp(list[list.length - 1]);
+      }
+    }
+    const realIp = getHeaderValue(headers, 'x-real-ip');
+    if (realIp && realIp.trim().length > 0) {
+      return normalizeIp(realIp);
+    }
+    return normalizeIp(remoteAddress);
+  }
+
   const hops =
     trustProxy === true
       ? 1

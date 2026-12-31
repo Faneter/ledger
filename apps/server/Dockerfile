@@ -1,8 +1,8 @@
-FROM node:24-slim
+FROM node:24.24.0-slim
 
 WORKDIR /app
 
-RUN npm install -g pnpm@11
+RUN npm install -g pnpm@11.29.1
 
 # Copy workspace manifests first for layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json tsconfig.json ./
@@ -25,10 +25,16 @@ ENV HOST=0.0.0.0 \
     SERVE_STATIC=false \
     NODE_ENV=production
 
+# Ensure non-root runtime user `node` (UID/GID 1000) owns app and data directories.
+# Note: when bind-mounting host `./data:/data`, run: chown -R 1000:1000 ./data
+RUN mkdir -p /data /data/backups && chown -R node:node /app /data
+
 VOLUME ["/data"]
 EXPOSE 3456
 
 WORKDIR /app/apps/server
+
+USER node
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3456)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

@@ -3,10 +3,19 @@ services:
     build:
       context: ../..
       dockerfile: apps/server/Dockerfile
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
     env_file:
       - .env
     ports:
       - "127.0.0.1:${PORT:-3456}:3456"
+    # Note: container runs as non-root `node` (UID/GID 1000).
+    # Before first start with an existing host directory, run: chown -R 1000:1000 ./data
     volumes:
       - ./data:/data
     restart: unless-stopped

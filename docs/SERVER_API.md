@@ -29,11 +29,15 @@ The ledger backend has migrated to **Schema v2 (pure-CNY, category-free, dynamic
 
 - **Default Base URL**: `http://<host>:3456` (e.g., `http://127.0.0.1:3456` locally, `http://10.0.0.100:3456` on LAN, or `https://<domain>` behind a reverse proxy).
 - **Content Format**: UTF-8 JSON (`Content-Type: application/json`).
-- **Response Compression**: Responses on `/api/*` larger than `1024` bytes are gzip-compressed when `Accept-Encoding: gzip` is sent.
+- **Response Compression**: Responses on `/api/*` larger than `1024` bytes are gzip-compressed asynchronously (`zlib.gzip`) when `Accept-Encoding: gzip` is sent.
+- **Security Response Headers**: All responses set `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`. Responses on `/api/*` and `/mcp` also set `Cache-Control: private, no-store` to prevent accidental CDN/proxy caching.
+- **HTTP Timeouts**: Defaults are `keepAliveTimeout=15s`, `headersTimeout=20s`, `requestTimeout=60s` (configurable via `HTTP_KEEP_ALIVE_TIMEOUT_MS`, `HTTP_HEADERS_TIMEOUT_MS`, `HTTP_REQUEST_TIMEOUT_MS`).
+- **Access & Audit Logging**: Enabled by default (`ACCESS_LOG=true`). Emits single-line JSON entries (`http_request`, `security_event` for `401`/`403`/`429`/malformed requests, `audit_event` for `reseed`/`restore`/`simulate_crash`, and `server_error`) with IP, method, path (no query string), status, and duration — never logging API keys or request bodies.
 - **Request Body Limits**:
   - Default limit: `1 MB` (`MAX_BODY_BYTES=1048576`)
   - `POST /api/sync/reseed`: `20 MB` (`MAX_RESEED_BODY_BYTES=20971520`)
-  - Exceeding the limit returns `413 Payload Too Large`.
+  - Auth & rate-limit checks and `Content-Length` pre-checks run **before** reading/parsing request bodies.
+  - Exceeding the limit returns `413 Payload Too Large` with `Connection: close`.
 - **CORS Allowed Headers**: `Content-Type`, `Authorization`, `X-API-Key`, `X-Requested-With`, `X-Node-Id`, `Mcp-Session-Id` (configured via `CORS_ORIGINS`).
 - **Exposed Headers**: `Mcp-Session-Id`.
 - **Summary**: **29 REST endpoints** under `/api/*` + **1 stateless Remote MCP endpoint** at `POST /mcp` (**9 tools** in read-write mode, **4 tools** in read-only mode).
@@ -87,8 +91,20 @@ When `RATE_LIMIT_ENABLED=true` (default in `src/index.ts`), all `/api/*` and `/m
 - A successful authenticated request before reaching the threshold resets the IP's failure counter.
 
 ### Client IP Resolution (`TRUST_PROXY`)
-- `TRUST_PROXY=false` (default): Uses socket remote address; completely ignores `X-Forwarded-For` / `X-Real-IP` to prevent spoofing.
+- `TRUST_PROXY=false` (default): Uses socket remote address; completely ignores proxy headers to prevent spoofing.
 - `TRUST_PROXY=true` or positive integer `N`: Reads the `N`-th IP from the **right** of `X-Forwarded-For` (never the spoofable leftmost entry).
+- `TRUST_PROXY=cloudflare`: Recommended for **Cloudflare Tunnel** (with inbound ports closed and server bound to `127.0.0.1`). Prefers `CF-Connecting-IP`, falling back to rightmost `X-Forwarded-For`, `X-Real-IP`, then socket remote address.
+
+### Minimal Route Surface Switches
+Instead of maintaining complex WAF URI rules, you can trim active routes directly via `.env`:
+- `ENABLE_ADMIN_API=false` (default `true`): Keeps only core client sync/conflict routes (`GET /api/health`, `GET /api/sync/status`, `POST /api/sync/exchange`, `POST /api/sync/reseed`, `GET /api/conflicts`, `POST /api/conflicts/:id/resolve`) and `POST /mcp`. All other `/api/*` endpoints return `404`.
+- `ALLOW_RESEED=false` (default `true`): Disables `POST /api/sync/reseed` with `403` (checked before reading the 20 MB body). Keep `false` during normal operation and toggle `true` temporarily for disaster recovery.
+
+### Docker Non-Root Volume Permissions
+The production container runs as non-root user `node` (`UID:GID = 1000:1000`) with `init: true`, `no-new-privileges`, `cap_drop: [ALL]`, `mem_limit: 512m`, and `pids_limit: 128`. Before starting against an existing host `./data` directory, ensure ownership matches:
+```bash
+chown -R 1000:1000 ./data
+```
 
 ---
 
@@ -385,6 +401,12 @@ Unless noted otherwise, all `/api/*` endpoints require `admin` role (`API_KEY`) 
 | `MCP_READ_ONLY` | `false` | When `true`, hides all 5 write tools on `/mcp` |
 | `ALLOW_UNAUTHENTICATED` | `false` | Dev-only bypass for fail-closed auth guard |
 | `ENABLE_TEST_ENDPOINTS` | `false` | Enables `POST /api/sync/simulate-crash` |
+| `ENABLE_ADMIN_API` | `true` | When `false`, only core sync/conflict routes and `/mcp` remain active; other `/api/*` return `404` |
+| `ALLOW_RESEED` | `true` | When `false`, `POST /api/sync/reseed` returns `403` before body read |
+| `ACCESS_LOG` | `true` | Emit structured JSON access & security audit logs (never prints keys) |
+| `HTTP_KEEP_ALIVE_TIMEOUT_MS` | `15000` | Node `server.keepAliveTimeout` (ms) |
+| `HTTP_HEADERS_TIMEOUT_MS` | `20000` | Node `server.headersTimeout` (ms) |
+| `HTTP_REQUEST_TIMEOUT_MS` | `60000` | Node `server.requestTimeout` (ms) |
 | `SERVE_STATIC` | auto (`false` in Docker) | Serves `CLIENT_DIST_DIR` SPA for non-API routes |
 | `CLIENT_DIST_DIR` | `../../client/dist` | Static frontend build directory |
 | `CORS_ORIGINS` | `*` | Comma-separated origin whitelist or `*` |
@@ -393,7 +415,7 @@ Unless noted otherwise, all `/api/*` endpoints require `admin` role (`API_KEY`) 
 | `MAX_BODY_BYTES` | `1048576` | General request body limit (bytes) |
 | `MAX_RESEED_BODY_BYTES` | `20971520` | `POST /api/sync/reseed` body limit (bytes) |
 | `RATE_LIMIT_ENABLED` | `true` | Enable tiered rate limiting & lockout |
-| `TRUST_PROXY` | `false` | `false`, `true` (1 hop), or positive integer hop count |
+| `TRUST_PROXY` | `false` | `false`, `true` (1 hop), positive integer hop count, or `cloudflare` (`CF-Connecting-IP`) |
 | `RATE_LIMIT_API_WINDOW_MS` | `60000` | General `/api/*` + `/mcp` window (ms) |
 | `RATE_LIMIT_API_MAX` | `90` | General bucket max requests per window |
 | `RATE_LIMIT_HEAVY_WINDOW_MS` | `60000` | Heavy endpoints window (ms) |

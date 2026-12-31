@@ -1,4 +1,5 @@
 import { createLedgerServer } from './app.js';
+import type { TrustProxyOption } from './rate-limit.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import fs from 'node:fs';
@@ -16,6 +17,20 @@ const MCP_API_KEY = process.env.MCP_API_KEY?.trim() || undefined;
 const MCP_READ_ONLY = process.env.MCP_READ_ONLY === 'true';
 const ALLOW_UNAUTHENTICATED = process.env.ALLOW_UNAUTHENTICATED === 'true';
 const ENABLE_TEST_ENDPOINTS = process.env.ENABLE_TEST_ENDPOINTS === 'true';
+const ENABLE_ADMIN_API = process.env.ENABLE_ADMIN_API !== 'false';
+const ALLOW_RESEED = process.env.ALLOW_RESEED !== 'false';
+const ACCESS_LOG = process.env.ACCESS_LOG !== 'false';
+
+function parsePositiveIntEnv(name: string): number | undefined {
+  const raw = process.env[name]?.trim();
+  if (!raw) return undefined;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? Math.floor(num) : undefined;
+}
+
+const HTTP_HEADERS_TIMEOUT_MS = parsePositiveIntEnv('HTTP_HEADERS_TIMEOUT_MS');
+const HTTP_REQUEST_TIMEOUT_MS = parsePositiveIntEnv('HTTP_REQUEST_TIMEOUT_MS');
+const HTTP_KEEP_ALIVE_TIMEOUT_MS = parsePositiveIntEnv('HTTP_KEEP_ALIVE_TIMEOUT_MS');
 
 const CLIENT_DIST_DIR =
   process.env.CLIENT_DIST_DIR ?? resolve(__dirname, '../../client/dist');
@@ -51,12 +66,14 @@ const MAX_RESEED_BODY_BYTES = process.env.MAX_RESEED_BODY_BYTES
 
 const RATE_LIMIT_ENABLED = process.env.RATE_LIMIT_ENABLED !== 'false';
 const rawTrustProxy = process.env.TRUST_PROXY?.trim().toLowerCase();
-const TRUST_PROXY: boolean | number =
-  rawTrustProxy === 'true'
-    ? true
-    : rawTrustProxy && /^\d+$/.test(rawTrustProxy) && Number(rawTrustProxy) > 0
-      ? Number(rawTrustProxy)
-      : false;
+const TRUST_PROXY: TrustProxyOption =
+  rawTrustProxy === 'cloudflare'
+    ? 'cloudflare'
+    : rawTrustProxy === 'true'
+      ? true
+      : rawTrustProxy && /^\d+$/.test(rawTrustProxy) && Number(rawTrustProxy) > 0
+        ? Number(rawTrustProxy)
+        : false;
 const RATE_LIMIT_API_WINDOW_MS = process.env.RATE_LIMIT_API_WINDOW_MS
   ? Number(process.env.RATE_LIMIT_API_WINDOW_MS)
   : undefined;
@@ -106,6 +123,12 @@ const server = createLedgerServer({
   requireAuth: !ALLOW_UNAUTHENTICATED,
   mcpReadOnly: MCP_READ_ONLY,
   enableTestEndpoints: ENABLE_TEST_ENDPOINTS,
+  enableAdminApi: ENABLE_ADMIN_API,
+  allowReseed: ALLOW_RESEED,
+  enableAccessLog: ACCESS_LOG,
+  headersTimeoutMs: HTTP_HEADERS_TIMEOUT_MS,
+  requestTimeoutMs: HTTP_REQUEST_TIMEOUT_MS,
+  keepAliveTimeoutMs: HTTP_KEEP_ALIVE_TIMEOUT_MS,
   corsOrigins: CORS_ORIGINS,
   backupDir: BACKUP_DIR,
   maxSnapshots: MAX_SNAPSHOTS,
@@ -140,6 +163,9 @@ server
     console.log(
       `[LedgerServer] MCP endpoint: POST /mcp (${MCP_READ_ONLY ? 'read-only' : 'read-write'})`
     );
+    console.log(
+      `[LedgerServer] Routes: adminApi=${ENABLE_ADMIN_API}, allowReseed=${ALLOW_RESEED}, accessLog=${ACCESS_LOG}`
+    );
     if (BACKUP_DIR) {
       console.log(`[LedgerServer] Snapshot backups: ${BACKUP_DIR}`);
     }
@@ -152,14 +178,58 @@ server
     process.exit(1);
   });
 
-process.on('SIGINT', async () => {
-  console.log('[LedgerServer] Shutting down...');
-  await server.close();
-  process.exit(0);
+let isShuttingDown = false;
+
+async function shutdown(signal: string, exitCode = 0): Promise<void> {
+  if (isShuttingDown) {
+    return;
+  }
+  isShuttingDown = true;
+  console.log(`[LedgerServer] Shutting down (${signal})...`);
+
+  const forceExitTimer = setTimeout(() => {
+    console.error('[LedgerServer] Shutdown timed out; forcing exit.');
+    process.exit(exitCode || 1);
+  }, 8_000);
+  forceExitTimer.unref?.();
+
+  try {
+    await server.close();
+  } catch (err) {
+    console.error('[LedgerServer] Error during shutdown:', err);
+  } finally {
+    clearTimeout(forceExitTimer);
+    process.exit(exitCode);
+  }
+}
+
+process.on('SIGINT', () => {
+  void shutdown('SIGINT', 0);
 });
 
-process.on('SIGTERM', async () => {
-  console.log('[LedgerServer] Shutting down...');
-  await server.close();
-  process.exit(0);
+process.on('SIGTERM', () => {
+  void shutdown('SIGTERM', 0);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      level: 'error',
+      event: 'unhandled_rejection',
+      message: reason instanceof Error ? reason.message : String(reason),
+    })
+  );
+});
+
+process.on('uncaughtException', (err) => {
+  console.error(
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      level: 'error',
+      event: 'uncaught_exception',
+      message: err instanceof Error ? err.message : String(err),
+    })
+  );
+  void shutdown('uncaughtException', 1);
 });
