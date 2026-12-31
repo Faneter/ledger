@@ -135,7 +135,17 @@ mixin _LedgerEngineSyncMixin on _LedgerEngineBase {
           if (header != null && txType != 'EXPENSE' && txType != 'INCOME') {
             break;
           }
+          payload.remove('base_hlc');
           header?.remove('applied_voucher_id');
+          header?.remove('base_hlc');
+          if (header != null &&
+              (header['updated_hlc'] == null ||
+                  header['updated_hlc'].toString().isEmpty)) {
+            final opHlc = (op['hlc'] ?? op['hlc_ts']) as String?;
+            if (opHlc != null && opHlc.isNotEmpty) {
+              header['updated_hlc'] = opHlc;
+            }
+          }
           final idx = transactions.indexWhere(
             (t) => (t['header'] as Map<String, dynamic>)['id'] == entityId,
           );

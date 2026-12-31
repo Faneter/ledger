@@ -182,10 +182,20 @@ mixin _LedgerEngineTxMutationsMixin on _LedgerEngineBase {
       }
     }
 
+    final prevHlc = h['updated_hlc'] as String?;
     final currentHlc = hlc.now();
     h['updated_hlc'] = currentHlc;
     _assertConservationLaw(tx);
-    _appendOpLog('TRANSACTION', txId, 'UPSERT', tx, currentHlc);
+    _appendOpLog(
+      'TRANSACTION',
+      txId,
+      'UPSERT',
+      <String, dynamic>{
+        ...tx,
+        if (prevHlc != null && prevHlc.isNotEmpty) 'base_hlc': prevHlc,
+      },
+      currentHlc,
+    );
     return _cloneMap(tx);
   }
 
@@ -199,10 +209,20 @@ mixin _LedgerEngineTxMutationsMixin on _LedgerEngineBase {
     final tx = transactions[idx];
     final h = tx['header'] as Map<String, dynamic>;
 
+    final prevHlc = h['updated_hlc'] as String?;
     final delHlc = hlc.now();
     h['is_deleted'] = true;
     h['updated_hlc'] = delHlc;
-    _appendOpLog('TRANSACTION', txId, 'UPSERT', tx, delHlc);
+    _appendOpLog(
+      'TRANSACTION',
+      txId,
+      'UPSERT',
+      <String, dynamic>{
+        ...tx,
+        if (prevHlc != null && prevHlc.isNotEmpty) 'base_hlc': prevHlc,
+      },
+      delHlc,
+    );
     return _cloneMap(tx);
   }
 
@@ -216,10 +236,20 @@ mixin _LedgerEngineTxMutationsMixin on _LedgerEngineBase {
     }
     final tx = transactions[idx];
     final h = tx['header'] as Map<String, dynamic>;
+    final prevHlc = h['updated_hlc'] as String?;
     final restoreHlc = hlc.now();
     h['is_deleted'] = false;
     h['updated_hlc'] = restoreHlc;
-    _appendOpLog('TRANSACTION', txId, 'UPSERT', tx, restoreHlc);
+    _appendOpLog(
+      'TRANSACTION',
+      txId,
+      'UPSERT',
+      <String, dynamic>{
+        ...tx,
+        if (prevHlc != null && prevHlc.isNotEmpty) 'base_hlc': prevHlc,
+      },
+      restoreHlc,
+    );
     return _cloneMap(tx);
   }
 }

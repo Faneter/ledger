@@ -391,6 +391,98 @@ describe('@ledger/server v2 REST API, Sync, Disaster Recovery & Migration', () =
         fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     });
+
+    it('chains base_hlc on server mutations, avoids false conflicts on offline multi-edit chains, and resolves USE_LOSER cleanly', async () => {
+      const created = server.repo.recordManualTransaction({
+        tx_type: 'EXPENSE',
+        tx_date: '2026-12-30',
+        amount: '20.00',
+        budget_pool_id: 'POOL_FLEX',
+        merchant_or_note: '理发',
+      });
+      const op1 = server.repo.getOpLogs().find((o) => o.entity_id === created.header.id)!;
+
+      // Client edits twice offline, chaining base_hlc: op1 -> op2 -> op3
+      const baseMs = Number(op1.hlc.split('-')[0]);
+      const fmtHlc = (ms: number, node: string) => `${String(ms).padStart(15, '0')}-0000-${node}`;
+      const op2Hlc = fmtHlc(baseMs + 1000, 'mobile-test');
+      const op3Hlc = fmtHlc(baseMs + 2000, 'mobile-test');
+      const op2Payload = {
+        ...created,
+        header: { ...created.header, tx_date: '2026-12-02', updated_hlc: op2Hlc },
+        base_hlc: op1.hlc,
+      };
+      const op3Payload = {
+        ...created,
+        header: { ...created.header, tx_date: '2026-12-01', updated_hlc: op3Hlc },
+        base_hlc: op2Hlc,
+      };
+
+      const syncRes = await server.inject({
+        method: 'POST',
+        url: '/api/sync/exchange',
+        body: {
+          ops: [
+            {
+              hlc: op2Hlc,
+              node_id: 'mobile-test',
+              entity_type: 'TRANSACTION',
+              entity_id: created.header.id,
+              op_type: 'UPSERT',
+              payload_json: JSON.stringify(op2Payload),
+              created_at: '2026-12-31T03:00:00Z',
+            },
+            {
+              hlc: op3Hlc,
+              node_id: 'mobile-test',
+              entity_type: 'TRANSACTION',
+              entity_id: created.header.id,
+              op_type: 'UPSERT',
+              payload_json: JSON.stringify(op3Payload),
+              created_at: '2026-12-31T03:05:00Z',
+            },
+          ],
+        },
+      });
+      expect(syncRes.statusCode).toBe(200);
+      const syncBody = typeof syncRes.body === 'string' ? JSON.parse(syncRes.body) : syncRes.body;
+      expect(syncBody.conflicts).toEqual([]);
+      expect(
+        server.repo.getAllTransactions(false).find((t) => t.header.id === created.header.id)?.header.tx_date
+      ).toBe('2026-12-01');
+
+      // Server update & delete stamp base_hlc pointing to previous updated_hlc
+      const updated = server.repo.updateTransaction(created.header.id, { total_gross: '25.00' });
+      const updOp = server.repo.getOpLogs().find((o) => o.hlc === updated.header.updated_hlc)!;
+      expect(JSON.parse(updOp.payload_json).base_hlc).toBe(op3Hlc);
+
+      const deleted = server.repo.deleteTransaction(created.header.id);
+      const delOp = server.repo.getOpLogs().find((o) => o.hlc === deleted.header.updated_hlc)!;
+      expect(JSON.parse(delOp.payload_json).base_hlc).toBe(updated.header.updated_hlc);
+
+      // True concurrent conflict resolved via USE_LOSER stamps base_hlc = winner_hlc with 0 follow-up conflicts
+      const forkOpHlc = fmtHlc(baseMs + 10000, 'other-device');
+      const forkRes = server.repo.applyRemoteOpLogs([
+        {
+          hlc: forkOpHlc,
+          node_id: 'other-device',
+          entity_type: 'TRANSACTION',
+          entity_id: created.header.id,
+          op_type: 'UPSERT',
+          payload_json: JSON.stringify({
+            ...created,
+            header: { ...created.header, total_gross: '30.00', total_net: '30.00', merchant_or_note: '理发精剪' },
+          }),
+          created_at: '2026-12-31T04:00:00Z',
+        },
+      ]);
+      expect(forkRes.conflicts).toHaveLength(1);
+      expect(forkRes.conflicts[0].winner_summary).toContain('理发精剪');
+      const resolved = server.repo.resolveConflict(forkRes.conflicts[0].id, 'USE_LOSER');
+      expect(resolved?.status).toBe('RESOLVED');
+      const latestOp = server.repo.getOpLogs().at(-1)!;
+      expect(JSON.parse(latestOp.payload_json).base_hlc).toBe(forkRes.conflicts[0].winner_hlc);
+    });
   });
 
   describe('6. Static SPA History Fallback & CORS', () => {

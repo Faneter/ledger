@@ -191,7 +191,15 @@ function normalizeLegacyTxPayload(raw: any): any {
     is_primary_item: Boolean(it.is_primary_item),
     raw_formula_expr: it.raw_formula_expr ?? null,
   }));
-  return { header: cleanHeader, items: cleanItems };
+  const baseHlc =
+    typeof raw.base_hlc === 'string' && raw.base_hlc.length > 0
+      ? raw.base_hlc
+      : typeof srcH.base_hlc === 'string' && srcH.base_hlc.length > 0
+        ? srcH.base_hlc
+        : undefined;
+  return baseHlc
+    ? { header: cleanHeader, items: cleanItems, base_hlc: baseHlc }
+    : { header: cleanHeader, items: cleanItems };
 }
 
 export class LedgerRepository {
@@ -1261,6 +1269,7 @@ export class LedgerRepository {
     const amountsChanged =
       !equalsCny(prevGross, h.total_gross) || !equalsCny(prevNet, h.total_net);
 
+    const prevHlc = h.updated_hlc ?? null;
     const hlc = this.hlc.now();
     h.updated_hlc = hlc;
 
@@ -1372,7 +1381,7 @@ export class LedgerRepository {
         entity_type: 'TRANSACTION',
         entity_id: txId,
         op_type: 'UPSERT',
-        payload_json: JSON.stringify(existing),
+        payload_json: JSON.stringify(prevHlc ? { ...existing, base_hlc: prevHlc } : existing),
         created_at: new Date().toISOString(),
       });
       return existing;
@@ -1382,6 +1391,7 @@ export class LedgerRepository {
   public deleteTransaction(txId: string): TransactionAggregate {
     const existing = this.getAllTransactions(true).find((t) => t.header.id === txId);
     if (!existing) throw new Error(`Transaction "${txId}" not found`);
+    const prevHlc = existing.header.updated_hlc ?? null;
     const hlc = this.hlc.now();
     existing.header.is_deleted = true;
     existing.header.updated_hlc = hlc;
@@ -1396,7 +1406,7 @@ export class LedgerRepository {
         entity_type: 'TRANSACTION',
         entity_id: txId,
         op_type: 'UPSERT',
-        payload_json: JSON.stringify(existing),
+        payload_json: JSON.stringify(prevHlc ? { ...existing, base_hlc: prevHlc } : existing),
         created_at: new Date().toISOString(),
       });
       return existing;
@@ -2373,6 +2383,8 @@ export class LedgerRepository {
           const loserPayload = JSON.parse(conflict.loser_payload_json);
           if (loserPayload?.header) {
             const newHlc = this.hlc.now();
+            loserPayload.header.updated_hlc = newHlc;
+            loserPayload.base_hlc = conflict.winner_hlc;
             this.applyRemoteOpLogs([
               {
                 hlc: newHlc,

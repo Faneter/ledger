@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geek_ledger_mobile/src/ledger_engine.dart';
+import 'package:geek_ledger_mobile/src/rust_bridge.dart';
 import 'package:geek_ledger_mobile/src/quick_record/visual_record_form.dart';
 import 'package:geek_ledger_mobile/src/timeline/transaction_dialogs.dart';
 import 'package:material_ui/material_ui.dart';
@@ -320,6 +321,141 @@ void main() {
       expect(loaded.dismissedRecurringKeys, contains('$currentYm:5'));
       expect(loaded.getPendingRecurringRules(currentYm), isEmpty);
       expect(loaded.getPendingRecurringRules('2099-01').length, 1);
+    });
+  });
+
+  group('v2 sync regression — base_hlc causal chain & readable conflicts', () {
+    test(
+        'mobile chains base_hlc across offline edit/delete/restore without polluting tx and merges with 0 conflicts',
+        () {
+      final engine = FlutterLedgerEngine(nodeId: 'mobile-test');
+      const txId = 'tx_srv_haircut';
+      const op1Hlc = '000000000001000-0001-server-master';
+      final serverOp = <String, dynamic>{
+        'hlc': op1Hlc,
+        'node_id': 'server-master',
+        'entity_type': 'TRANSACTION',
+        'entity_id': txId,
+        'op_type': 'UPSERT',
+        'payload_json': jsonEncode(<String, dynamic>{
+          'header': <String, dynamic>{
+            'id': txId,
+            'tx_date': '2026-12-30',
+            'tx_type': 'EXPENSE',
+            'total_gross': '20.00',
+            'discount': '0.00',
+            'total_net': '20.00',
+            'allocation_mode': 'SINGLE',
+            'merchant_or_note': '理发',
+            'is_deleted': false,
+          },
+          'items': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 1,
+              'header_id': txId,
+              'item_index': 0,
+              'item_name': '理发',
+              'budget_pool_id': 'POOL_FLEX',
+              'project_tag_id': null,
+              'item_gross': '20.00',
+              'allocated_discount': '0.00',
+              'item_net': '20.00',
+              'is_primary_item': true,
+            },
+          ],
+          'base_hlc': 'should-be-stripped',
+        }),
+        'created_at': '2026-12-30T14:00:00Z',
+      };
+
+      // Sync receives server tx, strips base_hlc, backfills updated_hlc from op.hlc
+      engine.processSync(<Map<String, dynamic>>[serverOp]);
+      final stored = engine.transactions.firstWhere(
+        (t) => (t['header'] as Map<String, dynamic>)['id'] == txId,
+      );
+      expect(stored.containsKey('base_hlc'), isFalse);
+      expect((stored['header'] as Map<String, dynamic>)['updated_hlc'], op1Hlc);
+
+      // Edit -> Edit -> Delete -> Restore offline
+      final u1 = engine.updateTransaction(
+        txId,
+        <String, dynamic>{'tx_date': '2026-12-02'},
+      );
+      final u2 = engine.updateTransaction(
+        txId,
+        <String, dynamic>{'tx_date': '2026-12-01'},
+      );
+      final d1 = engine.deleteTransaction(txId);
+      final r1 = engine.restoreTransaction(txId);
+
+      // Live transaction never polluted with base_hlc
+      expect(
+        engine.transactions
+            .firstWhere((t) => (t['header'] as Map<String, dynamic>)['id'] == txId)
+            .containsKey('base_hlc'),
+        isFalse,
+      );
+
+      final u1Hlc = (u1['header'] as Map<String, dynamic>)['updated_hlc'] as String;
+      final u2Hlc = (u2['header'] as Map<String, dynamic>)['updated_hlc'] as String;
+      final d1Hlc = (d1['header'] as Map<String, dynamic>)['updated_hlc'] as String;
+      final r1Hlc = (r1['header'] as Map<String, dynamic>)['updated_hlc'] as String;
+
+      Map<String, dynamic> payloadOf(String hlc) {
+        final op = engine.syncOplog.firstWhere((o) => o['hlc'] == hlc);
+        return jsonDecode(op['payload_json'] as String) as Map<String, dynamic>;
+      }
+
+      expect(payloadOf(u1Hlc)['base_hlc'], op1Hlc);
+      expect(payloadOf(u2Hlc)['base_hlc'], u1Hlc);
+      expect(payloadOf(d1Hlc)['base_hlc'], u2Hlc);
+      expect(payloadOf(r1Hlc)['base_hlc'], d1Hlc);
+
+      // Merging mobile offline chain back onto server's op1 yields 0 conflicts
+      final bridge = RustCoreBridge.instance();
+      final incomingChain = engine.syncOplog
+          .where((o) => o['node_id'] == 'mobile-test')
+          .toList();
+      final mergeRes = bridge.mergeOplogEntries(
+        existingOps: <Map<String, dynamic>>[serverOp],
+        incomingOps: incomingChain,
+        nowIso: '2026-12-31T04:00:00Z',
+      );
+      expect(mergeRes['detectedConflicts'] as List<dynamic>, isEmpty);
+
+      // True concurrent fork still produces CONCURRENT_TX_EDIT with readable Chinese summary
+      final serverFork = <String, dynamic>{
+        ...serverOp,
+        'hlc': '000000000001500-0001-server-master',
+        'payload_json': jsonEncode(<String, dynamic>{
+          'header': <String, dynamic>{
+            'id': txId,
+            'tx_date': '2026-12-30',
+            'tx_type': 'EXPENSE',
+            'total_gross': '28.00',
+            'discount': '0.00',
+            'total_net': '28.00',
+            'merchant_or_note': '理发',
+            'is_deleted': false,
+          },
+          'base_hlc': op1Hlc,
+        }),
+      };
+      final forkRes = bridge.mergeOplogEntries(
+        existingOps: <Map<String, dynamic>>[serverOp, serverFork],
+        incomingOps: incomingChain,
+        nowIso: '2026-12-31T04:00:00Z',
+      );
+      final conflicts = forkRes['detectedConflicts'] as List<dynamic>;
+      expect(conflicts.length, 1);
+      final cf = conflicts.first as Map<String, dynamic>;
+      expect(cf['conflict_type'], 'CONCURRENT_TX_EDIT');
+      expect(cf['winner_summary'], contains('理发'));
+      expect(cf['winner_summary'], contains('¥20.00'));
+      expect(cf['winner_summary'], contains('2026-12-01'));
+      expect(cf['winner_summary'], contains('节点：mobile-test'));
+      expect(cf['loser_summary'], contains('¥28.00'));
+      expect(cf['loser_summary'], contains('节点：server-master'));
     });
   });
 }
